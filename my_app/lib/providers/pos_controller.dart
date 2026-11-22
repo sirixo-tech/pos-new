@@ -1186,6 +1186,7 @@ class PosController extends ChangeNotifier {
       } else {
         final recovered = await _tryOfflineRecovery();
         if (!recovered) {
+          debugPrint('Pos startup failed: $e');
           phase = PosAppPhase.error;
           errorMessage = posUserFacingError(e);
         }
@@ -1193,6 +1194,7 @@ class PosController extends ChangeNotifier {
     } catch (e) {
       final recovered = await _tryOfflineRecovery();
       if (!recovered) {
+        debugPrint('Pos startup failed: $e');
         phase = PosAppPhase.error;
         errorMessage = posUserFacingError(e);
       }
@@ -2691,6 +2693,60 @@ class PosController extends ChangeNotifier {
   ///
   /// Permission checks use both. Refreshing only one of them leaves a grant
   /// that was just turned back on visible in the menu and rejected on open.
+  /// Updates the register copy of one item after a menu save.
+  ///
+  /// Bootstrap refresh still replaces this with the server menu. Calling it
+  /// first lets the register and the item editor show the saved weight
+  /// without waiting for the revision poll.
+  void applySavedMenuWeighing({
+    required int id,
+    required String soldBy,
+    String? pluCode,
+    double? minWeight,
+    double? maxWeight,
+    String? name,
+    double? price,
+  }) {
+    final current = bootstrap;
+    if (current == null) return;
+    MenuItem rewrite(MenuItem item) {
+      if (item.id != id) return item;
+      return item.withWeighing(
+        soldBy: soldBy,
+        pluCode: pluCode,
+        minWeight: minWeight,
+        maxWeight: maxWeight,
+        name: name,
+        price: price,
+      );
+    }
+
+    var changed = false;
+    List<MenuItem> rewriteAll(List<MenuItem> items) {
+      final next = <MenuItem>[];
+      for (final item in items) {
+        final updated = rewrite(item);
+        if (!identical(updated, item)) changed = true;
+        next.add(updated);
+      }
+      return next;
+    }
+    final categories = [
+      for (final category in current.categories)
+        MenuCategory(
+          id: category.id,
+          name: category.name,
+          imageUrl: category.imageUrl,
+          translations: category.translations,
+          items: rewriteAll(category.items),
+        ),
+    ];
+    final popular = rewriteAll(current.popularItems);
+    if (!changed) return;
+    bootstrap = current.copyWith(categories: categories, popularItems: popular);
+    notifyListeners();
+  }
+
   Future<void> refreshBootstrap() async {
     final current = session;
     if (current == null) {

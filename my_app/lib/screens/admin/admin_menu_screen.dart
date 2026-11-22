@@ -580,6 +580,36 @@ class _AdminMenuScreenState extends State<AdminMenuScreen> {
     }
   }
 
+  Map<String, dynamic> _menuItemBody(
+    AdminMenuItemEditResult result, {
+    String? itemType,
+    required bool canSlots,
+    required bool canMods,
+  }) {
+    return {
+      if (result.categoryId != null) 'menu_category_id': result.categoryId,
+      'name': result.name,
+      'price': result.price,
+      'description': result.description.isEmpty ? null : result.description,
+      if (itemType != null && itemType.isNotEmpty) 'item_type': itemType,
+      'sold_by': result.soldBy,
+      if (result.soldBy == 'weight') ...{
+        'plu_code': (result.pluCode != null && result.pluCode!.isNotEmpty)
+            ? result.pluCode
+            : null,
+        'min_weight': result.minWeight,
+        'max_weight': result.maxWeight,
+        'weight_unit': 'kg',
+      } else ...{
+        'plu_code': null,
+        'min_weight': null,
+        'max_weight': null,
+      },
+      if (canSlots) 'time_slot_ids': result.timeSlotIds,
+      if (canMods) 'modifier_ids': result.modifierIds,
+    };
+  }
+
   Future<void> _editItem(
     BuildContext context,
     PosAdminController admin, {
@@ -588,9 +618,26 @@ class _AdminMenuScreenState extends State<AdminMenuScreen> {
   }) async {
     final canSlots = admin.canManageMenuTimeSlots || admin.canManageMenu;
     final canMods = admin.canManageMenuModifiers || admin.canManageMenu;
+    final pos = context.read<PosController>();
+    if (item != null) {
+      try {
+        await pos.refreshBootstrap();
+      } catch (_) {}
+      if (!context.mounted) return;
+    }
+    final live = item == null
+        ? null
+        : pos.flatItems.where((candidate) => candidate.id == item.id).firstOrNull;
+    final editing = item?.withCatalogWeighing(
+      catalogSoldByWeight: live?.soldByWeight ?? false,
+      catalogSoldBy: live?.soldBy ?? 'unit',
+      catalogPluCode: live?.pluCode,
+      catalogMinWeight: live?.minWeight,
+      catalogMaxWeight: live?.maxWeight,
+    );
     final result = await showAdminMenuItemEditDialog(
       context,
-      item: item,
+      item: editing,
       categories: admin.categories,
       initialCategoryId: categoryId,
       timeSlots: admin.timeSlots,
@@ -603,21 +650,14 @@ class _AdminMenuScreenState extends State<AdminMenuScreen> {
     if (item == null) {
       if (result.categoryId == null) return;
       final targetCatId = result.categoryId!;
-      final success = await admin.createMenuItem({
-        'menu_category_id': targetCatId,
-        'name': result.name,
-        'price': result.price,
-        'description': result.description.isEmpty ? null : result.description,
-        'sold_by': result.soldBy,
-        'weight_unit': 'kg',
-        if (result.soldBy == 'weight') ...{
-          'plu_code': result.pluCode ?? '',
-          'min_weight': result.minWeight,
-          'max_weight': result.maxWeight,
-        },
-        if (canSlots) 'time_slot_ids': result.timeSlotIds,
-        if (canMods) 'modifier_ids': result.modifierIds,
-      }, imageFile: result.imageFile);
+      final success = await admin.createMenuItem(
+        _menuItemBody(
+          result,
+          canSlots: canSlots,
+          canMods: canMods,
+        ),
+        imageFile: result.imageFile,
+      );
       if (!context.mounted) return;
       if (success) {
         setState(() {
@@ -631,20 +671,16 @@ class _AdminMenuScreenState extends State<AdminMenuScreen> {
         );
       }
     } else {
-      final success = await admin.updateMenuItem(item.id, {
-        'name': result.name,
-        'price': result.price,
-        'description': result.description.isEmpty ? null : result.description,
-        'sold_by': result.soldBy,
-        'weight_unit': 'kg',
-        if (result.soldBy == 'weight') ...{
-          'plu_code': result.pluCode ?? '',
-          'min_weight': result.minWeight,
-          'max_weight': result.maxWeight,
-        },
-        if (canSlots) 'time_slot_ids': result.timeSlotIds,
-        if (canMods) 'modifier_ids': result.modifierIds,
-      }, imageFile: result.imageFile);
+      final success = await admin.updateMenuItem(
+        item.id,
+        _menuItemBody(
+          result,
+          itemType: item.itemType,
+          canSlots: canSlots,
+          canMods: canMods,
+        ),
+        imageFile: result.imageFile,
+      );
       if (!context.mounted) return;
       if (success) {
         showPosSuccessToast(

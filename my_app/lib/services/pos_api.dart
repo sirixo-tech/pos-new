@@ -2291,6 +2291,250 @@ class PosApi {
     );
   }
 
+  /// Writes sold-by / PLU through the admin menu resource the web editor uses.
+  ///
+  /// First tries the REST endpoint `/api/v1/admin/menu/items/{id}`. If that
+  /// route is missing or ignores weighing fields, falls back to the web
+  /// editor's CSRF-protected route `POST /admin/menu-items/{id}` (`_method=PUT`).
+  /// A validation failure is thrown.
+  Future<bool> syncAdminMenuItemWeighing(
+    PosSession session, {
+    required int id,
+    required Map<String, dynamic> body,
+  }) async {
+    if (body['sold_by'] == null) return false;
+    final apiAccepted = await _tryApiAdminMenuWeighing(session, id: id, body: body);
+    if (apiAccepted) return true;
+    return _tryWebAdminMenuWeighing(session, id: id, body: body);
+  }
+
+  Future<bool> _tryApiAdminMenuWeighing(
+    PosSession session, {
+    required int id,
+    required Map<String, dynamic> body,
+  }) async {
+    try {
+      final attempt = await _writeAdminMenuItem(session, id: id, body: body);
+      if (attempt == null) return false;
+      return _weighingWriteAccepted(attempt, body);
+    } on PosApiException catch (error) {
+      if (error.statusCode != 401 && error.statusCode != 403) rethrow;
+    }
+    try {
+      final scoped = await createMenuImportSession(session);
+      final retry = await _writeAdminMenuItem(scoped, id: id, body: body);
+      if (retry == null) return false;
+      return _weighingWriteAccepted(retry, body);
+    } on PosApiException catch (error) {
+      if (error.statusCode == 401 || error.statusCode == 403) {
+        return false;
+      }
+      rethrow;
+    }
+  }
+
+  Future<bool> _tryWebAdminMenuWeighing(
+    PosSession session, {
+    required int id,
+    required Map<String, dynamic> body,
+  }) async {
+    try {
+      return await _writeWebAdminMenuItem(session, id: id, body: body);
+    } on PosApiException catch (error) {
+      if (error.statusCode != 401 && error.statusCode != 403) rethrow;
+    }
+    final scoped = await createMenuImportSession(session);
+    return _writeWebAdminMenuItem(scoped, id: id, body: body);
+  }
+
+  Future<bool> _writeWebAdminMenuItem(
+    PosSession session, {
+    required int id,
+    required Map<String, dynamic> body,
+  }) async {
+    final origin = _origin(session);
+    // Browsers block cross-origin requests to Laravel web routes (/admin/*)
+    // unless CORS headers are explicitly configured on them.
+    if (kIsWeb && Uri.base.origin != origin) {
+      return false;
+    }
+    try {
+      final csrf = await _client
+          .get(
+            Uri.parse('$origin/sanctum/csrf-cookie'),
+            headers: const {'Accept': 'application/json'},
+          )
+          .timeout(const Duration(seconds: 20));
+      if (csrf.statusCode < 200 || csrf.statusCode >= 300) {
+        return false;
+      }
+      final xsrf = _cookieValue(csrf, 'XSRF-TOKEN');
+      final cookie = _cookieHeader(csrf);
+
+      final request = http.MultipartRequest(
+        'POST',
+        Uri.parse('$origin/admin/menu-items/$id'),
+      )..followRedirects = false;
+      request.headers.addAll({
+        'Accept': 'application/json',
+        'Authorization': 'Bearer ${session.token}',
+        if (xsrf != null && xsrf.isNotEmpty) 'X-XSRF-TOKEN': xsrf,
+        'X-Requested-With': 'XMLHttpRequest',
+        'Origin': origin,
+        'Referer': '$origin/admin/menu-items',
+        if (cookie.isNotEmpty) 'Cookie': cookie,
+        'X-Restaurant-Id': '${session.restaurantId}',
+        'X-Branch-Id': '${session.branchId}',
+        'X-Pos-App-Version': appVersion,
+      });
+
+      request.fields['_method'] = 'PUT';
+      request.fields['remove_image'] = '0';
+      body.forEach((key, value) {
+        if (value == null) {
+          if (key == 'description' ||
+              key == 'plu_code' ||
+              key == 'min_weight' ||
+              key == 'max_weight') {
+            request.fields[key] = '';
+          }
+          return;
+        }
+        if (value is List) {
+          for (var index = 0; index < value.length; index++) {
+            request.fields['$key[$index]'] = _multipartFieldValue(value[index]);
+          }
+          return;
+        }
+        request.fields[key] = _multipartFieldValue(value);
+      });
+      if (body['sold_by'] != 'weight') {
+        request.fields.putIfAbsent('plu_code', () => '');
+        request.fields.putIfAbsent('min_weight', () => '');
+        request.fields.putIfAbsent('max_weight', () => '');
+      }
+
+      final streamed = await _client.send(request);
+      final response = await http.Response.fromStream(streamed);
+      final status = response.statusCode;
+
+      if (status == 404 || status == 405 || status == 419) return false;
+      if (status == 401 || status == 403) {
+        throw PosApiException('Unauthorized', statusCode: status);
+      }
+      if (status >= 300 && status < 400) {
+        final location = (response.headers['location'] ?? '').toLowerCase();
+        if (location.contains('/login')) {
+          throw PosApiException('Unauthorized', statusCode: 401);
+        }
+        return true;
+      }
+      if (status >= 200 && status < 300) {
+        try {
+          final decoded = jsonDecode(response.body);
+          if (decoded is Map<String, dynamic>) {
+            final component = '${decoded['component'] ?? ''}'.toLowerCase();
+            if (component.contains('login')) {
+              throw PosApiException('Unauthorized', statusCode: 401);
+            }
+            return _weighingWriteAccepted(_unwrapData(decoded), body);
+          }
+        } catch (e) {
+          if (e is PosApiException) rethrow;
+          // Web redirect followed by BrowserClient returns HTML of /admin/menu-items.
+          final lower = response.body.toLowerCase();
+          if (lower.contains('name="password"') && lower.contains('/login')) {
+            throw PosApiException('Unauthorized', statusCode: 401);
+          }
+        }
+        return true;
+      }
+
+      await _decode(response);
+      return false;
+    } on http.ClientException {
+      return false;
+    }
+  }
+
+  Future<Map<String, dynamic>?> _writeAdminMenuItem(
+    PosSession session, {
+    required int id,
+    required Map<String, dynamic> body,
+  }) async {
+    final uri = Uri.parse('${session.v1BaseUrl}/admin/menu/items/$id');
+    final headers = _adminHeaders(session);
+    final encoded = jsonEncode(body);
+    final patched = await _client.patch(uri, headers: headers, body: encoded);
+    if (patched.statusCode == 404 || patched.statusCode == 405) {
+      final replaced = await _client.put(uri, headers: headers, body: encoded);
+      if (replaced.statusCode == 404 || replaced.statusCode == 405) {
+        return null;
+      }
+      return _unwrapData(await _decode(replaced));
+    }
+    if (patched.statusCode == 415) {
+      return _writeAdminMenuItemForm(session, id: id, body: body);
+    }
+    return _unwrapData(await _decode(patched));
+  }
+
+  Future<Map<String, dynamic>> _writeAdminMenuItemForm(
+    PosSession session, {
+    required int id,
+    required Map<String, dynamic> body,
+  }) async {
+    final request = http.MultipartRequest(
+      'POST',
+      Uri.parse('${session.v1BaseUrl}/admin/menu/items/$id'),
+    );
+    request.headers.addAll(_adminAuthHeaders(session));
+    request.fields['_method'] = 'PUT';
+    body.forEach((key, value) {
+      if (value == null) return;
+      if (value is List) {
+        for (final entry in value) {
+          request.fields['$key[]'] = _multipartFieldValue(entry);
+        }
+        return;
+      }
+      request.fields[key] = _multipartFieldValue(value);
+    });
+    final streamed = await _client.send(request);
+    final response = await http.Response.fromStream(streamed);
+    return _unwrapData(await _decode(response));
+  }
+
+  bool _weighingWriteAccepted(
+    Map<String, dynamic> data,
+    Map<String, dynamic> body,
+  ) {
+    final item = _menuItemMap(data);
+    if (item == null || !item.containsKey('sold_by')) return true;
+    final sent = body['sold_by']?.toString();
+    if (item['sold_by']?.toString() != sent) return false;
+    if (sent != 'weight' || !body.containsKey('plu_code')) return true;
+    final sentPlu = body['plu_code']?.toString().trim() ?? '';
+    final savedPlu = item['plu_code']?.toString().trim() ?? '';
+    return sentPlu.isEmpty || savedPlu == sentPlu;
+  }
+
+  Map<String, dynamic>? _menuItemMap(Map<String, dynamic> data) {
+    for (final key in ['item', 'menu_item', 'menuItem']) {
+      final value = data[key];
+      if (value is Map) return Map<String, dynamic>.from(value);
+    }
+    if (data.containsKey('sold_by') || data.containsKey('id')) return data;
+    return null;
+  }
+
+  int? menuItemIdFromResponse(Map<String, dynamic> data) {
+    final item = _menuItemMap(data);
+    final raw = item?['id'];
+    if (raw is num && raw > 0) return raw.toInt();
+    return null;
+  }
+
   Future<bool> toggleAdminMenuItemAvailable(
     PosSession session, {
     required int id,

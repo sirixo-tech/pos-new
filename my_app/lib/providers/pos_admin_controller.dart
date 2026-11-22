@@ -13,6 +13,7 @@ class PosAdminController extends ChangeNotifier {
   PosAdminController({required PosApi api, required PosController pos})
     : _api = api,
       _pos = pos {
+    _pos.addListener(_onRegisterMenuChanged);
     _applyMenuCache();
   }
 
@@ -44,6 +45,7 @@ class PosAdminController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _pos.removeListener(_onRegisterMenuChanged);
     super.dispose();
   }
 
@@ -164,12 +166,50 @@ class PosAdminController extends ChangeNotifier {
     return current;
   }
 
+  final Map<int, _SavedMenuWeighing> _savedWeighing = {};
+  bool _applyingWeighing = false;
+
   Future<void> _refreshMenuBootstrap() async {
     try {
       await _pos.refreshBootstrap();
     } catch (_) {
       // Menu local state is already updated; bootstrap refresh is best-effort.
     }
+  }
+
+  /// Keeps a just-saved weight setup on the register until the server menu
+  /// echoes it. A later web edit shows up once bootstrap matches this save.
+  void _onRegisterMenuChanged() {
+    if (_applyingWeighing || _disposed || _savedWeighing.isEmpty) return;
+    final confirmed = <int>[];
+    for (final entry in _savedWeighing.entries.toList()) {
+      final live = _pos.flatItems
+          .where((item) => item.id == entry.key)
+          .firstOrNull;
+      if (live == null) continue;
+      final matches =
+          live.soldBy == entry.value.soldBy &&
+          (live.pluCode ?? '') == (entry.value.pluCode ?? '');
+      if (matches) {
+        confirmed.add(entry.key);
+        continue;
+      }
+      _applyingWeighing = true;
+      _pos.applySavedMenuWeighing(
+        id: entry.key,
+        soldBy: entry.value.soldBy,
+        pluCode: entry.value.pluCode,
+        minWeight: entry.value.minWeight,
+        maxWeight: entry.value.maxWeight,
+      );
+      _applyingWeighing = false;
+    }
+    if (confirmed.isEmpty || _disposed) return;
+    for (final id in confirmed) {
+      _savedWeighing.remove(id);
+    }
+    categories = _withCatalogWeighing(categories);
+    notifyListeners();
   }
 
   Future<T?> _runMutation<T>(Future<T> Function() action) async {
@@ -195,7 +235,7 @@ class PosAdminController extends ChangeNotifier {
 
   void _applyMenuCache() {
     if (_menuCacheKey != _menuKey || _menuCache == null) return;
-    categories = _menuCache!.categories;
+    categories = _withCatalogWeighing(_menuCache!.categories);
     modifiers = _menuCache!.modifiers;
     timeSlots = _menuCache!.timeSlots;
   }
@@ -231,16 +271,106 @@ class PosAdminController extends ChangeNotifier {
         () => _sharedMenu(_requireSession()),
         () => _pos.canViewStaffMenu,
       );
-      categories = payload.categories;
+      categories = _withCatalogWeighing(payload.categories);
       modifiers = payload.modifiers;
       timeSlots = payload.timeSlots;
-      _rememberMenu(payload);
+      _rememberMenu(
+        AdminMenuPayload(
+          categories: categories,
+          modifiers: modifiers,
+          timeSlots: timeSlots,
+        ),
+      );
     } catch (e) {
       if (categories.isEmpty) _setError(e);
     } finally {
       menuLoading = false;
       notifyListeners();
     }
+  }
+
+  List<AdminMenuCategory> _withCatalogWeighing(List<AdminMenuCategory> source) {
+    final catalog = {for (final item in _pos.flatItems) item.id: item};
+    return [
+      for (final category in source)
+        category.copyWith(
+          items: [
+            for (final item in category.items) _overlayWeighing(item, catalog[item.id]),
+          ],
+        ),
+    ];
+  }
+
+  AdminMenuItem _overlayWeighing(AdminMenuItem item, MenuItem? live) {
+    var next = live == null
+        ? item
+        : item.withCatalogWeighing(
+            catalogSoldByWeight: live.soldByWeight,
+            catalogSoldBy: live.soldBy,
+            catalogPluCode: live.pluCode,
+            catalogMinWeight: live.minWeight,
+            catalogMaxWeight: live.maxWeight,
+          );
+    final saved = _savedWeighing[item.id];
+    if (saved == null) return next;
+    return next.withSavedWeighing(
+      soldBy: saved.soldBy,
+      pluCode: saved.pluCode,
+      minWeight: saved.minWeight,
+      maxWeight: saved.maxWeight,
+    );
+  }
+
+  Future<void> _persistMenuWeighing({
+    required int? id,
+    required Map<String, dynamic> body,
+    required Map<String, dynamic> response,
+  }) async {
+    final saved = _SavedMenuWeighing.fromBody(body);
+    if (saved == null) return;
+    final itemId = id ?? _api.menuItemIdFromResponse(response);
+    if (itemId == null) {
+      throw PosApiException(
+        'Weight settings were not saved. Open the item again and retry.',
+      );
+    }
+    final echoed = _apiConfirmsWeighing(response, saved);
+    final stored =
+        echoed ||
+        await _api.syncAdminMenuItemWeighing(
+          _requireSession(),
+          id: itemId,
+          body: body,
+        );
+    if (!stored) {
+      throw PosApiException(
+        'The server saved the item but did not store Sold by or PLU. Change those on the web until the menu API accepts them.',
+      );
+    }
+    _savedWeighing[itemId] = saved;
+    _applyingWeighing = true;
+    _pos.applySavedMenuWeighing(
+      id: itemId,
+      soldBy: saved.soldBy,
+      pluCode: saved.pluCode,
+      minWeight: saved.minWeight,
+      maxWeight: saved.maxWeight,
+      name: body['name'] as String?,
+      price: body['price'] is num ? (body['price'] as num).toDouble() : null,
+    );
+    _applyingWeighing = false;
+  }
+
+  bool _apiConfirmsWeighing(
+    Map<String, dynamic> response,
+    _SavedMenuWeighing saved,
+  ) {
+    final item = response['item'] ?? response['menu_item'] ?? response;
+    if (item is! Map || !item.containsKey('sold_by')) return false;
+    if (item['sold_by']?.toString() != saved.soldBy) return false;
+    if (saved.soldBy != 'weight') return true;
+    final savedPlu = item['plu_code']?.toString().trim() ?? '';
+    return saved.pluCode == null || saved.pluCode!.isEmpty || savedPlu == saved.pluCode;
   }
 
   Future<bool> createMenuCategory(
@@ -371,11 +501,13 @@ class PosAdminController extends ChangeNotifier {
   }) async {
     if (!_allowed(canManageMenu || canManageMenuItems)) return false;
     return _runMenuSave('new-item', () async {
-      await _api.createAdminMenuItem(
+      final payload = {'is_available': true, ...body};
+      final response = await _api.createAdminMenuItem(
         _requireSession(),
-        body: {'is_available': true, ...body},
+        body: payload,
         imageFile: imageFile,
       );
+      await _persistMenuWeighing(id: null, body: payload, response: response);
     });
   }
 
@@ -391,15 +523,17 @@ class PosAdminController extends ChangeNotifier {
         .firstOrNull
         ?.isAvailable;
     return _runMenuSave('item:$id', () async {
-      await _api.updateAdminMenuItem(
+      final payload = {
+        if (currentStatus != null) 'is_available': currentStatus,
+        ...body,
+      };
+      final response = await _api.updateAdminMenuItem(
         _requireSession(),
         id: id,
-        body: {
-          if (currentStatus != null) 'is_available': currentStatus,
-          ...body,
-        },
+        body: payload,
         imageFile: imageFile,
       );
+      await _persistMenuWeighing(id: id, body: payload, response: response);
     });
   }
 
@@ -850,5 +984,42 @@ class PosAdminController extends ChangeNotifier {
       }
       return result;
     });
+  }
+}
+
+class _SavedMenuWeighing {
+  const _SavedMenuWeighing({
+    required this.soldBy,
+    this.pluCode,
+    this.minWeight,
+    this.maxWeight,
+  });
+
+  final String soldBy;
+  final String? pluCode;
+  final double? minWeight;
+  final double? maxWeight;
+
+  static _SavedMenuWeighing? fromBody(Map<String, dynamic> body) {
+    final soldBy = body['sold_by'];
+    if (soldBy is! String || soldBy.isEmpty) return null;
+    return _SavedMenuWeighing(
+      soldBy: soldBy == 'weight' ? 'weight' : 'unit',
+      pluCode: _text(body['plu_code']),
+      minWeight: _number(body['min_weight']),
+      maxWeight: _number(body['max_weight']),
+    );
+  }
+
+  static String? _text(Object? value) {
+    if (value == null) return null;
+    final text = value.toString().trim();
+    return text.isEmpty ? null : text;
+  }
+
+  static double? _number(Object? value) {
+    if (value is num) return value.toDouble();
+    if (value is String) return double.tryParse(value.trim());
+    return null;
   }
 }

@@ -457,6 +457,7 @@ class MenuItem {
   final double? maxWeight;
 
   bool get soldByWeight => soldBy == 'weight';
+
   final Map<String, dynamic>? orderTypeSurcharges;
   final Map<String, Map<String, String>> translations;
 
@@ -472,6 +473,40 @@ class MenuItem {
   final String? scheduleHiddenReason;
   final List<MenuVariant> variants;
   final List<MenuModifier> modifiers;
+
+  MenuItem withWeighing({
+    required String soldBy,
+    String? pluCode,
+    double? minWeight,
+    double? maxWeight,
+    String? name,
+    double? price,
+  }) {
+    return MenuItem(
+      id: id,
+      name: name ?? this.name,
+      price: price ?? this.price,
+      description: description,
+      imageUrl: imageUrl,
+      itemType: itemType,
+      barcode: barcode,
+      sku: sku,
+      soldBy: soldBy == 'weight' ? 'weight' : 'unit',
+      weightUnit: weightUnit,
+      pluCode: soldBy == 'weight' ? pluCode : this.pluCode,
+      minWeight: soldBy == 'weight' ? minWeight : this.minWeight,
+      maxWeight: soldBy == 'weight' ? maxWeight : this.maxWeight,
+      orderTypeSurcharges: orderTypeSurcharges,
+      isAvailable: isAvailable,
+      isOrderable: isOrderable,
+      isLiveNow: isLiveNow,
+      scheduleMode: scheduleMode,
+      scheduleHiddenReason: scheduleHiddenReason,
+      translations: translations,
+      variants: variants,
+      modifiers: modifiers,
+    );
+  }
 
   bool get hasOptions => variants.isNotEmpty || modifiers.isNotEmpty;
 
@@ -1284,6 +1319,8 @@ class PosBootstrap {
   bool get allowsPosDelivery => restaurant.ordering.allowsPosDelivery;
 
   PosBootstrap copyWith({
+    List<MenuCategory>? categories,
+    List<MenuItem>? popularItems,
     PosGuestOrdering? guestOrdering,
     PosOpeningHours? openingHours,
     PosAdminCapabilities? adminCapabilities,
@@ -1293,8 +1330,8 @@ class PosBootstrap {
     return PosBootstrap(
       restaurant: restaurant,
       branch: branch,
-      categories: categories,
-      popularItems: popularItems,
+      categories: categories ?? this.categories,
+      popularItems: popularItems ?? this.popularItems,
       showPopularItems: showPopularItems,
       requireShiftForPos: requireShiftForPos,
       posBlocked: posBlocked,

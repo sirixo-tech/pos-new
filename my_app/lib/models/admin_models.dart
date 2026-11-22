@@ -279,6 +279,7 @@ class AdminMenuItem {
     this.pluCode,
     this.minWeight,
     this.maxWeight,
+    this.weighingKnown = false,
   });
 
   final int id;
@@ -294,6 +295,10 @@ class AdminMenuItem {
   final String? pluCode;
   final double? minWeight;
   final double? maxWeight;
+
+  /// True when the admin menu payload included `sold_by`.
+  /// When it did not, the POS catalog is the source for these fields.
+  final bool weighingKnown;
 
   factory AdminMenuItem.fromJson(Map<String, dynamic> json) {
     final modifiers = _asObjectList(json['modifiers'], AdminMenuModifier.fromJson);
@@ -315,6 +320,7 @@ class AdminMenuItem {
       pluCode: _optionalCode(json['plu_code']),
       minWeight: _optionalDouble(json['min_weight']),
       maxWeight: _optionalDouble(json['max_weight']),
+      weighingKnown: json.containsKey('sold_by'),
     );
   }
 
@@ -342,7 +348,83 @@ class AdminMenuItem {
         pluCode: pluCode,
         minWeight: minWeight,
         maxWeight: maxWeight,
+        weighingKnown: weighingKnown,
       );
+
+  /// Fills sold-by, PLU, and limits from the live register menu.
+  ///
+  /// The admin list often omits `plu_code` or reports `sold_by: unit` while
+  /// the register menu (the same record the web edits) has the weight setup.
+  AdminMenuItem withCatalogWeighing({
+    required bool catalogSoldByWeight,
+    required String catalogSoldBy,
+    String? catalogPluCode,
+    double? catalogMinWeight,
+    double? catalogMaxWeight,
+  }) {
+    if (!catalogSoldByWeight) return this;
+    final catalogPlu = _optionalCode(catalogPluCode);
+    final missingPlu = pluCode == null || pluCode!.isEmpty;
+    if (!weighingKnown) {
+      return _withWeighing(
+        soldBy: catalogSoldBy,
+        pluCode: catalogPlu,
+        minWeight: catalogMinWeight,
+        maxWeight: catalogMaxWeight,
+      );
+    }
+    final soldByDiffers = soldBy != 'weight';
+    final pluDiffers = missingPlu && catalogPlu != null;
+    final minDiffers = minWeight == null && catalogMinWeight != null;
+    final maxDiffers = maxWeight == null && catalogMaxWeight != null;
+    if (!soldByDiffers && !pluDiffers && !minDiffers && !maxDiffers) {
+      return this;
+    }
+    return _withWeighing(
+      soldBy: 'weight',
+      pluCode: missingPlu ? catalogPlu : pluCode,
+      minWeight: minWeight ?? catalogMinWeight,
+      maxWeight: maxWeight ?? catalogMaxWeight,
+    );
+  }
+
+  AdminMenuItem withSavedWeighing({
+    required String soldBy,
+    String? pluCode,
+    double? minWeight,
+    double? maxWeight,
+  }) {
+    return _withWeighing(
+      soldBy: soldBy == 'weight' ? 'weight' : 'unit',
+      pluCode: soldBy == 'weight' ? pluCode : this.pluCode,
+      minWeight: soldBy == 'weight' ? minWeight : this.minWeight,
+      maxWeight: soldBy == 'weight' ? maxWeight : this.maxWeight,
+    );
+  }
+
+  AdminMenuItem _withWeighing({
+    required String soldBy,
+    String? pluCode,
+    double? minWeight,
+    double? maxWeight,
+  }) {
+    return AdminMenuItem(
+      id: id,
+      name: name,
+      description: description,
+      price: price,
+      isAvailable: isAvailable,
+      imageUrl: imageUrl,
+      itemType: itemType,
+      timeSlotIds: timeSlotIds,
+      modifierIds: modifierIds,
+      soldBy: soldBy,
+      pluCode: pluCode,
+      minWeight: minWeight,
+      maxWeight: maxWeight,
+      weighingKnown: true,
+    );
+  }
 }
 
 class AdminMenuModifierOption {

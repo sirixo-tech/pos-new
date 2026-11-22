@@ -23,6 +23,24 @@ void main() {
     },
   );
 
+  test('unreadable saved sign-in opens login instead of the startup error', () async {
+    SharedPreferences.setMockInitialValues({
+      'pos_session': '{not-json',
+      'pos_device_binding': '{"terminal_code":1}',
+    });
+    final pos = PosController();
+    addTearDown(pos.dispose);
+
+    await pos.initialize();
+
+    expect(pos.phase, PosAppPhase.login);
+    expect(pos.session, isNull);
+    expect(pos.deviceBinding, isNull);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('pos_session'), isNull);
+    expect(prefs.getString('pos_device_binding'), isNull);
+  });
+
   test('changing server returns to login and clears pending pairing', () async {
     final pos = PosController();
     addTearDown(pos.dispose);

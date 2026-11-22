@@ -461,6 +461,8 @@ class _RootRouterState extends State<_RootRouter> with WidgetsBindingObserver {
                             ? l10n.subscriptionTrialEndedBody
                             : l10n.subscriptionEndedBody)
                       : l10n.connUnableToReach));
+        final connectionFailure = !subscriptionBlocked &&
+            (body == l10n.errorNetwork || body == l10n.connUnableToReach);
         return PosAuthScaffold(
           accent: accent,
           statusIcon: subscriptionBlocked
@@ -468,16 +470,22 @@ class _RootRouterState extends State<_RootRouter> with WidgetsBindingObserver {
               : Icons.error_outline_rounded,
           statusLabel: subscriptionBlocked
               ? l10n.subscriptionEndedTitle
-              : l10n.connIssueTitle,
+              : connectionFailure
+              ? l10n.connIssueTitle
+              : l10n.commonSomethingWentWrong,
           headline: PosAppInfo.displayName,
           fallbackIcon: subscriptionBlocked
               ? Icons.workspace_premium_outlined
-              : Icons.wifi_off_rounded,
+              : connectionFailure
+              ? Icons.wifi_off_rounded
+              : Icons.error_outline_rounded,
           footerNote: subscriptionBlocked
               ? (pos.canManageBilling
                     ? l10n.billingUpgradeFooter
                     : l10n.subscriptionEndedFooter)
-              : l10n.connIssueFooter,
+              : connectionFailure
+              ? l10n.connIssueFooter
+              : null,
           showClock: false,
           form: PosSurfaceCard(
             padding: const EdgeInsets.fromLTRB(28, 28, 28, 20),
@@ -550,6 +558,10 @@ class _RootRouterState extends State<_RootRouter> with WidgetsBindingObserver {
                     icon: Icons.refresh_rounded,
                     color: accent,
                     onPressed: () => pos.initialize(),
+                  ),
+                  TextButton(
+                    onPressed: () => pos.logout(),
+                    child: Text(l10n.commonSignOut),
                   ),
                   if (PlatformConfig.allowCustomServerUrl)
                     TextButton(

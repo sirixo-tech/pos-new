@@ -12,7 +12,17 @@ class PosDeviceBindingStorage {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(_key);
     if (raw == null || raw.isEmpty) return null;
-    return PosDeviceBinding.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) {
+        await prefs.remove(_key);
+        return null;
+      }
+      return PosDeviceBinding.fromJson(Map<String, dynamic>.from(decoded));
+    } catch (_) {
+      await prefs.remove(_key);
+      return null;
+    }
   }
 
   static Future<void> save(PosDeviceBinding binding) async {

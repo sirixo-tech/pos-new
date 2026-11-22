@@ -160,6 +160,17 @@ class PosStorage {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(_sessionKey);
     if (raw == null || raw.isEmpty) return null;
-    return PosSession.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) {
+        await prefs.remove(_sessionKey);
+        return null;
+      }
+      return PosSession.fromJson(Map<String, dynamic>.from(decoded));
+    } catch (_) {
+      // A saved sign-in that cannot be read must not block the terminal.
+      await prefs.remove(_sessionKey);
+      return null;
+    }
   }
 }

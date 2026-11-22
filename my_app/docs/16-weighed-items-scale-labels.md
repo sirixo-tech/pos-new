@@ -20,6 +20,53 @@ Returned on POS bootstrap / `GET /pos/menu` items:
 
 Weighed items have no variants.
 
+## Saving Sold by / PLU from the POS
+
+The register already reads these fields. Bootstrap and `GET /api/v1/pos/admin/menu` both return `sold_by`, `plu_code`, `min_weight`, `max_weight`, and `weight_unit`. A change made on the web shows up in the POS.
+
+The POS editor writes them on the menu-item update. The API accepts the request and stores the name and price, then returns the item with the previous `sold_by` and an empty `plu_code`. An unknown `sold_by` is also accepted and ignored, so the fields are not validated and not written. The POS then shows that the item was saved, but Sold by and PLU were not stored.
+
+This is not a Chrome limitation. The same PATCH from outside the app gets the same body back.
+
+| Route | Who uses it | Weight fields |
+|-------|-------------|---------------|
+| `PATCH /api/v1/pos/admin/menu-items/{id}` | POS app | Ignored. Name and price are saved. |
+| `POST /api/v1/pos/admin/menu-items` | POS app, new item | Same gap on create. |
+| `PATCH /api/v1/admin/menu/items/{id}` | Admin API. POS token is 403 until it is exchanged for an `admin` scoped token | Price is saved. `sold_by`, `plu_code`, `min_weight`, `max_weight` are ignored. |
+| `PUT /admin/menu-items/{id}` | Web admin page | Stores the fields. Requires a browser session. The POS bearer token cannot call it. |
+
+The web form already has the rules. The POS sends the same keys. Both JSON update actions need to use those rules and return the saved item.
+
+| Field | Rule |
+|-------|------|
+| `sold_by` | Required. `unit` or `weight`. Anything else is 422. |
+| `plu_code` | When `sold_by` is `weight`: optional, 1–6 digits, unique per branch. Omit or null when empty. Required later to print a label, not to save the item. |
+| `min_weight`, `max_weight` | Optional kilograms. `min_weight` cannot be above `max_weight`. |
+| `weight_unit` | Server sets `kg` when `sold_by` is `weight`. The web form does not send it. |
+| `price` | Rate per kg when `sold_by` is `weight`. |
+
+`PATCH /api/v1/pos/admin/menu-items/{id}` must answer `200` with the stored values:
+
+```json
+{
+  "data": {
+    "item": {
+      "id": 7758,
+      "sold_by": "weight",
+      "plu_code": "24",
+      "min_weight": 0.05,
+      "max_weight": 25,
+      "weight_unit": "kg",
+      "price": 280
+    }
+  }
+}
+```
+
+The POS treats the save as successful only when that item's `sold_by` matches what was sent, and `plu_code` matches when one was sent. Fixing this PATCH is enough for the POS. The admin PATCH should accept the same fields so both editors stay on one contract.
+
+Until that response includes the saved fields, set Sold by, PLU, and the weight limits on the web. Name, price, and availability from the POS already save.
+
 ## Restaurant settings — `restaurant.weighing`
 
 Present on POS bootstrap (`restaurant.weighing`) and the web POS restaurant prop.
