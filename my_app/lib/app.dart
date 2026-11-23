@@ -516,6 +516,15 @@ class _RootRouterState extends State<_RootRouter> with WidgetsBindingObserver {
                   style: Theme.of(context).textTheme.bodyMedium,
                 ),
                 const SizedBox(height: 22),
+                if (!subscriptionBlocked) ...[
+                  const SizedBox(height: 12),
+                  SelectableText(
+                    pos.startupDiagnostic ??
+                        'SELFX POS ${PosAppInfo.version} (${PosAppInfo.buildNumber})',
+                    style: Theme.of(context).textTheme.bodySmall,
+                    textAlign: TextAlign.center,
+                  ),
+                ],
                 if (subscriptionBlocked) ...[
                   if (pos.canManageBilling) ...[
                     PosPrimaryButton(

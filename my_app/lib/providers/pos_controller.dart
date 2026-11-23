@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
 
 import '../config/platform_config.dart';
+import '../utils/pos_startup_diagnostic.dart';
 import '../l10n/pos_translation_store.dart';
 import '../models/pos_app_update.dart';
 import '../models/pos_models.dart';
@@ -92,6 +93,7 @@ class PosController extends ChangeNotifier {
   String? _dismissedOptionalLatest;
 
   PosAppPhase phase = PosAppPhase.loading;
+  String? startupDiagnostic;
   String? serverUrl;
   PosSession? session;
   // Survives register screen recreation when switching work modes.
@@ -1120,6 +1122,8 @@ class PosController extends ChangeNotifier {
   }
 
   Future<void> initialize() async {
+    var startupStage = 'server-settings';
+    startupDiagnostic = null;
     phase = PosAppPhase.loading;
     errorMessage = null;
     subscriptionBlocked = false;
@@ -1131,6 +1135,7 @@ class PosController extends ChangeNotifier {
     try {
       serverUrl = await _resolveServerUrl();
       _connectivity?.updateServerUrl(serverUrl);
+      startupStage = 'device-binding';
       deviceBinding = await PosDeviceBindingStorage.read();
 
       if (serverUrl == null || serverUrl!.trim().isEmpty) {
@@ -1139,6 +1144,7 @@ class PosController extends ChangeNotifier {
         return;
       }
 
+      startupStage = 'saved-session';
       final savedSession = await _storage.getSession();
       // Debug/local URL can change while an old hosted session is still saved.
       // API calls always use session.serverUrl — drop the mismatch so staff
@@ -1159,6 +1165,7 @@ class PosController extends ChangeNotifier {
       }
 
       _syncService?.configure(session!);
+      startupStage = 'session-restore';
       try {
         await _resumeSession().timeout(const Duration(seconds: 8));
       } catch (e) {
@@ -1173,6 +1180,7 @@ class PosController extends ChangeNotifier {
         }
       }
     } on PosApiException catch (e) {
+      startupDiagnostic = posStartupDiagnostic(startupStage, e);
       if (e.statusCode == 401) {
         await _storage.clearSession();
         session = null;
@@ -1192,6 +1200,7 @@ class PosController extends ChangeNotifier {
         }
       }
     } catch (e) {
+      startupDiagnostic = posStartupDiagnostic(startupStage, e);
       final recovered = await _tryOfflineRecovery();
       if (!recovered) {
         debugPrint('Pos startup failed: $e');
@@ -2637,12 +2646,21 @@ class PosController extends ChangeNotifier {
     _stopNewOrderPolling();
     _cancelDisplaySync();
     _stopPaymentSessionMonitoring();
-    await _clearDisplaySyncNow();
+    // Recovery must work even when the server or customer display is offline.
+    // Capture display/session context before clearing local state, but do not
+    // hold the sign-in screen behind remote cleanup.
+    unawaited(
+      _clearDisplaySyncNow()
+          .timeout(const Duration(seconds: 5))
+          .catchError((Object _) {}),
+    );
     final current = session;
     if (current != null) {
-      try {
-        await _api.logout(current);
-      } catch (_) {}
+      unawaited(
+        _api.logout(current)
+            .timeout(const Duration(seconds: 5))
+            .catchError((Object _) {}),
+      );
     }
     await _storage.clearSession();
     session = null;

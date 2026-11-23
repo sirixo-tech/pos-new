@@ -8,9 +8,23 @@ import 'app.dart';
 import 'config/pos_app_info.dart';
 import 'services/pos_display_mode.dart';
 import 'services/pos_startup.dart';
+import 'services/windows_preferences_recovery.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Repair malformed Windows preferences before theme, locale, session or
+  // display services request the shared singleton.
+  try {
+    await WindowsPreferencesRecovery.initialize();
+  } catch (error, stack) {
+    FlutterError.reportError(
+      FlutterErrorDetails(
+        exception: error,
+        stack: stack,
+        context: ErrorDescription('recovering Windows preferences'),
+      ),
+    );
+  }
   final imagePicker = ImagePickerPlatform.instance;
   if (imagePicker is ImagePickerAndroid) {
     imagePicker.useAndroidPhotoPicker = true;
