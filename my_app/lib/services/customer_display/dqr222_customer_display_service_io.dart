@@ -213,8 +213,17 @@ Future<Dqr222AdvertisementUploadResult> uploadDqr222AdvertisementImage({
     }
     _mediaRestoreSuppressed = false;
     if (!_paymentScreenActive) {
-      await _writeCommands(port, dqr222StartAdvertisementCommands);
-      _readyScreenKey = _readyKey(port);
+      // A later idle-rotation error must not report a verified upload as failed.
+      try {
+        await _writeCommands(port, dqr222StartAdvertisementCommands);
+        _readyScreenKey = _readyKey(port);
+      } on Object catch (error) {
+        _readyScreenKey = null;
+        developer.log(
+          'Post-upload idle rotation warning: $error',
+          name: 'SELFX.DQR222.MEDIA',
+        );
+      }
     }
     return result;
   });
@@ -1754,10 +1763,24 @@ void _validateDqr222Response(
       );
     }
   }
+  final rotationCommand = commands.any(
+    (command) => command == 'startrotation' || command.startsWith('settimer**'),
+  );
+  final checkTarget = rotationCommand
+      ? response
+            .split(RegExp(r'[\r\n]+'))
+            .where(
+              (line) => !RegExp(
+                r'^\s*Failed to open file:\s*/images/\S+\s*$',
+                caseSensitive: false,
+              ).hasMatch(line),
+            )
+            .join('\n')
+      : response;
   if (RegExp(
     r'\b(error|invalid|failed)\b',
     caseSensitive: false,
-  ).hasMatch(response)) {
+  ).hasMatch(checkTarget)) {
     throw StateError('DQR-222 rejected a display command: $response');
   }
   if (requirePaymentAcknowledgement &&
