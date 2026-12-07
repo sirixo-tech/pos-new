@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import '../models/pos_models.dart';
+import 'pos_report_period.dart';
 
 class PosDailyFigure {
   const PosDailyFigure({required this.label, required this.display});
@@ -453,6 +454,9 @@ Future<PosViewReportData> loadPosViewReport({
   required bool includeVoids,
   bool includeStaff = false,
   String period = 'today',
+  String? timeFrom,
+  String? timeTo,
+  bool excludeIncomplete = false,
   void Function(PosViewReportData data)? onPartial,
 }) async {
   final client = http.Client();
@@ -474,6 +478,9 @@ Future<PosViewReportData> loadPosViewReport({
             type: types[index],
             dateFrom: dateFrom,
             dateTo: dateTo,
+            timeFrom: timeFrom,
+            timeTo: timeTo,
+            excludeIncomplete: excludeIncomplete,
           );
         } on _ChartRequestException catch (e) {
           error ??= e.message;
@@ -556,24 +563,62 @@ Future<Map<String, dynamic>> _fetchThermalRange({
   required String type,
   required String dateFrom,
   required String dateTo,
+  String? timeFrom,
+  String? timeTo,
+  bool excludeIncomplete = false,
 }) async {
-  final uri = Uri.parse('$serverUrl/api/v1/pos/reports/thermal-print').replace(
-    queryParameters: {
-      'type': type,
-      'date_from': dateFrom,
-      'date_to': dateTo,
-    },
-  );
-  final response = await _reportGet(client, uri, session);
-  final decoded = jsonDecode(response.body);
-  final root = decoded is Map ? Map<String, dynamic>.from(decoded) : <String, dynamic>{};
-  final data = root['data'] is Map
-      ? Map<String, dynamic>.from(root['data'] as Map)
-      : root;
-  final document = data['document'] is Map
-      ? Map<String, dynamic>.from(data['document'] as Map)
-      : data;
-  return document;
+  Future<Map<String, dynamic>> once(bool includeExtraFilters) async {
+    final uri = Uri.parse('$serverUrl/api/v1/pos/reports/thermal-print').replace(
+      queryParameters: thermalReportQuery(
+        type: type,
+        dateFrom: dateFrom,
+        dateTo: dateTo,
+        timeFrom: timeFrom,
+        timeTo: timeTo,
+        excludeIncomplete: excludeIncomplete,
+        includeExtraFilters: includeExtraFilters,
+      ),
+    );
+    final response = await client
+        .get(uri, headers: _reportHeaders(session))
+        .timeout(const Duration(seconds: 20));
+    Object? decoded;
+    try {
+      decoded = response.body.isEmpty ? null : jsonDecode(response.body);
+    } catch (_) {
+      decoded = response.body;
+    }
+    if (response.statusCode == 429) {
+      throw _ChartRequestException(
+        'Too many attempts. Wait a moment, then try again.',
+        stop: true,
+      );
+    }
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      if (includeExtraFilters && reportQueryRejectedFilter(decoded)) {
+        throw const PosReportFilterRejected();
+      }
+      throw _ChartRequestException('Could not load this report.', stop: false);
+    }
+    final root = decoded is Map ? Map<String, dynamic>.from(decoded) : <String, dynamic>{};
+    final data = root['data'] is Map
+        ? Map<String, dynamic>.from(root['data'] as Map)
+        : root;
+    final document = data['document'] is Map
+        ? Map<String, dynamic>.from(data['document'] as Map)
+        : data;
+    return document;
+  }
+
+  final wantsExtra = (timeFrom != null && timeFrom.isNotEmpty) ||
+      (timeTo != null && timeTo.isNotEmpty) ||
+      excludeIncomplete;
+  try {
+    return await once(wantsExtra && kPosReportExtraFilters);
+  } on PosReportFilterRejected {
+    PosReportFilters.markIgnored();
+    return once(false);
+  }
 }
 
 Map<String, double> _summaryFromDocument(Map<String, dynamic>? document) {

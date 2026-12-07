@@ -112,6 +112,9 @@ class PosReceiptPrinter {
     required String type,
     String? dateFrom,
     String? dateTo,
+    String? timeFrom,
+    String? timeTo,
+    bool excludeIncomplete = false,
   }) async {
     throw UnsupportedError(unsupportedMessage);
   }

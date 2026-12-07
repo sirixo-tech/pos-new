@@ -225,21 +225,36 @@ class _PosSettingsOverviewState extends State<PosSettingsOverview> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     _SettingsIcon(
-                      icon: CupertinoIcons.gear_alt_fill,
+                      icon: CupertinoIcons.slider_horizontal_3,
                       color: orange,
-                      size: compact ? 32 : 36,
+                      size: compact ? 36 : 40,
                     ),
                     const SizedBox(width: 10),
                     Expanded(
-                      child: Text(
-                        'Settings',
-                        style: TextStyle(
-                          fontSize: compact ? 17 : 19,
-                          fontWeight: FontWeight.w600,
-                          color: PosTheme.ink,
-                        ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Settings',
+                            style: TextStyle(
+                              fontSize: compact ? 20 : 22,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: -0.4,
+                              color: PosTheme.ink,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            'Manage your POS, store and device settings',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: PosTheme.inkMuted,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                     const SizedBox(width: 8),
@@ -287,15 +302,7 @@ class _PosSettingsOverviewState extends State<PosSettingsOverview> {
                       ),
                   ],
                 ),
-                const SizedBox(height: 8),
-                Text(
-                  'Manage your POS, store and device settings',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: Color.lerp(PosTheme.inkMuted, PosTheme.ink, .3)!,
-                  ),
-                ),
-                const SizedBox(height: 14),
+                const SizedBox(height: 16),
                 const PosPlanSelectionHeaderCard(),
                 const SizedBox(height: 14),
                 if (_customizing) ...[
@@ -310,6 +317,20 @@ class _PosSettingsOverviewState extends State<PosSettingsOverview> {
                 ],
                 for (var i = 0; i < categories.length; i++)
                   if (_items(i).isNotEmpty) ...[
+                    if (_sectionLabel(categories[i].$1, i == 0 ? null : categories[i - 1].$1) !=
+                        null)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(4, 10, 4, 8),
+                        child: Text(
+                          _sectionLabel(categories[i].$1, i == 0 ? null : categories[i - 1].$1)!,
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.8,
+                            color: PosTheme.inkMuted,
+                          ),
+                        ),
+                      ),
                     _SettingsCategory(
                       title: categories[i].$1,
                       subtitle: categories[i].$2,
@@ -340,19 +361,15 @@ class _PosSettingsOverviewState extends State<PosSettingsOverview> {
                                     color: PosTheme.border,
                                   ),
                                 ListTile(
-                                  leading: _SettingsIcon(
-                                    icon: _items(i)[j].icon,
-                                    color: Color.lerp(
-                                      PosTheme.inkMuted,
-                                      PosTheme.ink,
-                                      .3,
-                                    )!,
-                                    size: 32,
+                                  leading: Icon(
+                                    _items(i)[j].icon,
+                                    size: 20,
+                                    color: const Color(0xFF8E8E93),
                                   ),
                                   title: Text(
                                     _items(i)[j].label,
                                     style: const TextStyle(
-                                      fontSize: 12,
+                                      fontSize: 15,
                                       fontWeight: FontWeight.w600,
                                     ),
                                   ),
@@ -399,6 +416,24 @@ class _PosSettingsOverviewState extends State<PosSettingsOverview> {
       ),
     );
   }
+}
+
+String? _sectionLabel(String title, String? previous) {
+  String group(String value) {
+    return switch (value) {
+      'Quick Actions' => 'SHORTCUTS',
+      'Store' || 'Register' => 'BUSINESS',
+      'Display' || 'Security' => 'EXPERIENCE',
+      'Device' || 'Support' => 'HARDWARE & HELP',
+      'Account' => 'ACCOUNT',
+      _ => '',
+    };
+  }
+
+  final current = group(title);
+  if (current.isEmpty) return null;
+  if (previous != null && group(previous) == current) return null;
+  return current;
 }
 
 class _SettingsIcon extends StatelessWidget {

@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 
 import '../providers/pos_controller.dart';
 import '../services/pos_daily_report.dart';
+import '../services/pos_report_period.dart';
 import '../theme/pos_theme.dart';
 import '../widgets/pos_mobile_report_charts.dart';
 import '../widgets/pos_sales_insights_card.dart';
@@ -23,7 +24,10 @@ enum _ViewKind {
 }
 
 class PosViewReportsPage extends StatefulWidget {
-  const PosViewReportsPage({super.key});
+  const PosViewReportsPage({super.key, this.period});
+
+  /// When set, this page uses the reports-session range instead of its own picker.
+  final PosReportPeriod? period;
 
   @override
   State<PosViewReportsPage> createState() => _PosViewReportsPageState();
@@ -50,6 +54,13 @@ class _PosViewReportsPageState extends State<PosViewReportsPage> {
   List<PosDayRevenue> _days = const [];
   List<PosStatusCount> _statuses = const [];
   var _mixTab = 0;
+  var _filtersIgnored = false;
+
+  @override
+  void didUpdateWidget(covariant PosViewReportsPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.period != oldWidget.period) _load();
+  }
 
   @override
   void initState() {
@@ -72,20 +83,20 @@ class _PosViewReportsPageState extends State<PosViewReportsPage> {
     return DateTime(now.year, now.month, now.day);
   }
 
-  String get _fromText => DateFormat('yyyy-MM-dd').format(_from);
-  String get _toText => DateFormat('yyyy-MM-dd').format(_to);
-  String get _cacheKey => '${_kind.name}|$_fromText|$_toText';
+  PosReportPeriod get _effective =>
+      widget.period ??
+      PosReportPeriod(
+        preset: PosReportPreset.custom,
+        from: _from,
+        to: _to,
+      );
 
-  String _period() {
-    final today = _today();
-    final todayText = DateFormat('yyyy-MM-dd').format(today);
-    final yesterday = DateFormat('yyyy-MM-dd').format(today.subtract(const Duration(days: 1)));
-    final week = DateFormat('yyyy-MM-dd').format(today.subtract(const Duration(days: 6)));
-    if (_fromText == todayText && _toText == todayText) return 'today';
-    if (_fromText == yesterday && _toText == yesterday) return 'yesterday';
-    if (_fromText == week && _toText == todayText) return 'last_7_days';
-    return 'all';
-  }
+  String get _fromText => _effective.dateFrom;
+  String get _toText => _effective.dateTo;
+  String get _cacheKey =>
+      '${_kind.name}|$_fromText|$_toText|${_effective.timeFrom ?? ''}|${_effective.timeTo ?? ''}|${_effective.excludeIncomplete}';
+
+  String _period() => _effective.ordersListPeriod(DateTime.now());
 
   void _remember(PosViewReportData data) {
     _viewReportCache[_cacheKey] = _CachedViewReport(data, _days, _statuses);
@@ -96,6 +107,7 @@ class _PosViewReportsPageState extends State<PosViewReportsPage> {
     final session = pos.session;
     final serverUrl = pos.serverUrl;
     if (session == null || serverUrl == null || !mounted) return;
+    PosReportFilters.beginRequest();
     final ticket = ++_ticket;
     final key = _cacheKey;
     final cached = _viewReportCache[key];
@@ -140,6 +152,9 @@ class _PosViewReportsPageState extends State<PosViewReportsPage> {
         includeVoids: _kind == _ViewKind.voids,
         includeStaff: _kind == _ViewKind.staff,
         period: _period(),
+        timeFrom: _effective.timeFrom,
+        timeTo: _effective.timeTo,
+        excludeIncomplete: _effective.excludeIncomplete,
         onPartial: (partial) {
           if (!mounted || ticket != _ticket) return;
           setState(() {
@@ -153,6 +168,7 @@ class _PosViewReportsPageState extends State<PosViewReportsPage> {
       setState(() {
         _data = report;
         _loading = false;
+        _filtersIgnored = PosReportFilters.lastRequestIgnoredFilters;
       });
       _remember(report);
       if (charts != null) {
@@ -182,6 +198,12 @@ class _PosViewReportsPageState extends State<PosViewReportsPage> {
       case 'last7':
         from = today.subtract(const Duration(days: 6));
         to = today;
+      case 'last30':
+        from = today.subtract(const Duration(days: 29));
+        to = today;
+      case 'lastMonth':
+        from = DateTime(today.year, today.month - 1, 1);
+        to = DateTime(today.year, today.month, 0);
       case 'month':
         from = DateTime(today.year, today.month, 1);
         to = today;
@@ -220,6 +242,10 @@ class _PosViewReportsPageState extends State<PosViewReportsPage> {
         return 'Yesterday';
       case 'last7':
         return '7 days';
+      case 'last30':
+        return '30 days';
+      case 'lastMonth':
+        return 'Last month';
       case 'month':
         return 'Month';
       case 'custom':
@@ -261,6 +287,9 @@ class _PosViewReportsPageState extends State<PosViewReportsPage> {
                   ],
                 ),
               ),
+              if (widget.period != null)
+                const SizedBox.shrink()
+              else
               PopupMenuButton<String>(
                 tooltip: 'Date range',
                 onSelected: (value) {
@@ -274,7 +303,9 @@ class _PosViewReportsPageState extends State<PosViewReportsPage> {
                   PopupMenuItem(value: 'today', child: Text('Today')),
                   PopupMenuItem(value: 'yesterday', child: Text('Yesterday')),
                   PopupMenuItem(value: 'last7', child: Text('Last 7 days')),
+                  PopupMenuItem(value: 'last30', child: Text('Last 30 days')),
                   PopupMenuItem(value: 'month', child: Text('This month')),
+                  PopupMenuItem(value: 'lastMonth', child: Text('Last month')),
                   PopupMenuItem(value: 'custom', child: Text('Custom dates')),
                 ],
                 child: Padding(
@@ -303,6 +334,14 @@ class _PosViewReportsPageState extends State<PosViewReportsPage> {
           ),
         ),
         if (_loading) const LinearProgressIndicator(minHeight: 2),
+        if (_filtersIgnored)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(
+              'This server kept the date range and skipped the extra filter.',
+              style: TextStyle(color: PosTheme.inkMuted, fontSize: 12),
+            ),
+          ),
         if (data?.error != null) ...[
           const SizedBox(height: 12),
           Text(data!.error!, style: const TextStyle(color: Color(0xFFEF4444))),

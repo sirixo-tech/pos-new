@@ -22,6 +22,7 @@ import '../services/customer_display/smartpos_customer_display_service.dart';
 import '../services/kitchen_dock_storage.dart';
 import '../services/offline/pending_order.dart';
 import '../services/pos_api.dart';
+import '../services/pos_report_period.dart';
 import '../services/pos_display_mode.dart';
 import '../services/pos_pin_prompt_storage.dart';
 import '../services/printing/print_job_coordinator.dart';
@@ -1331,19 +1332,10 @@ class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
 
   Future<void> _openDayEndReports() async {
     if (!context.read<PosController>().canViewStaffReports) return;
-    if (!PosReceiptPrinter.isSupported) {
-      showPosSnackBar(
-        context,
-        PosReceiptPrinter.unsupportedMessage,
-        error: true,
-      );
-      return;
-    }
-
     await DayEndReportsSheet.open(context, onPrint: _printThermalReport);
   }
 
-  Future<void> _printThermalReport(String type) async {
+  Future<void> _printThermalReport(String type, PosReportPeriod period) async {
     final pos = context.read<PosController>();
     final session = pos.session;
     final serverUrl = pos.serverUrl;
@@ -1354,20 +1346,27 @@ class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
       throw StateError(context.l10n.authNotSignedIn);
     }
 
-    final now = DateTime.now();
-    final today =
-        '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
-
     try {
       await PosReceiptPrinter.printThermalReport(
         session: session,
         serverUrl: serverUrl,
         type: type,
-        dateFrom: today,
-        dateTo: today,
+        dateFrom: period.dateFrom,
+        dateTo: period.dateTo,
+        timeFrom: period.timeFrom,
+        timeTo: period.timeTo,
+        excludeIncomplete: period.excludeIncomplete,
       );
       if (!mounted) return;
-      showPosSnackBar(context, context.l10n.reportsSentToPrinter);
+      showPosSnackBar(
+        context,
+        PosReportFilters.lastRequestIgnoredFilters
+            ? context.posText(
+                'reportsFilterUnsupported',
+                'Printed for this period. This server skipped the extra filter.',
+              )
+            : context.l10n.reportsSentToPrinter,
+      );
     } catch (e) {
       if (mounted) {
         showPosErrorSnackBar(context, e);
@@ -2555,6 +2554,9 @@ class PosRegisterAppBar extends StatelessWidget implements PreferredSizeWidget {
   @override
   Widget build(BuildContext context) {
     final ordersCount = context.select((PosController p) => p.todayOrderCount);
+    final canViewReports = context.select(
+      (PosController p) => p.canViewStaffReports,
+    );
     final marketplaceCounts = context.select(
       (PosController p) => p.marketplaceOpenOrderCounts,
     );
@@ -2772,6 +2774,12 @@ class PosRegisterAppBar extends StatelessWidget implements PreferredSizeWidget {
                 badgeCount: ordersCount,
                 badgeColor: accent,
                 onPressed: onOpenOrders,
+              ),
+            if (!handheld && canViewReports)
+              _HeaderIconButton(
+                tooltip: l10n.shellReports,
+                icon: Icons.bar_chart_rounded,
+                onPressed: onOpenDayEndReports,
               ),
             if (!handheld)
               _HeaderIconButton(

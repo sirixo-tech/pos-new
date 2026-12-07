@@ -13,6 +13,7 @@ import '../../models/pos_models.dart';
 import '../../utils/thermal_printer_platform.dart';
 import '../offline/pending_order.dart';
 import '../pos_api.dart';
+import '../pos_report_period.dart';
 import 'esc_pos_builder.dart';
 import 'bluetooth_print_transport.dart';
 import 'bluetooth_paper_sensor.dart';
@@ -1047,6 +1048,9 @@ class PosReceiptPrinter {
     required String type,
     String? dateFrom,
     String? dateTo,
+    String? timeFrom,
+    String? timeTo,
+    bool excludeIncomplete = false,
   }) async {
     await _prepareBuiltInPaper();
     final config = await UsbPrinterStorage.load();
@@ -1054,12 +1058,16 @@ class PosReceiptPrinter {
       throw StateError(thermalPrinterMissingMessage());
     }
 
+    PosReportFilters.beginRequest();
     final bytes = await _buildThermalReportBytesFromServer(
       session: session,
       serverUrl: serverUrl,
       type: type,
       dateFrom: dateFrom,
       dateTo: dateTo,
+      timeFrom: timeFrom,
+      timeTo: timeTo,
+      excludeIncomplete: excludeIncomplete,
     );
 
     if (bytes.isEmpty) {
@@ -1570,19 +1578,62 @@ class PosReceiptPrinter {
     required String type,
     String? dateFrom,
     String? dateTo,
+    String? timeFrom,
+    String? timeTo,
+    bool excludeIncomplete = false,
   }) async {
-    // Same thermal-print call as the slips that already print: type and dates
-    // only. Staff and voids retry when the server rejects the type code.
-    // Status and include filters stay off, matching the reports that print.
+    // Same thermal-print call as the slips that already print. Extra keys are
+    // sent only when a time or the exclude option is set. A server that
+    // rejects those keys is retried once without them.
+    try {
+      return await _fetchThermalReportBytes(
+        session: session,
+        serverUrl: serverUrl,
+        type: type,
+        dateFrom: dateFrom,
+        dateTo: dateTo,
+        timeFrom: timeFrom,
+        timeTo: timeTo,
+        excludeIncomplete: excludeIncomplete,
+        includeExtraFilters: kPosReportExtraFilters,
+      );
+    } on PosReportFilterRejected {
+      PosReportFilters.markIgnored();
+      return _fetchThermalReportBytes(
+        session: session,
+        serverUrl: serverUrl,
+        type: type,
+        dateFrom: dateFrom,
+        dateTo: dateTo,
+        includeExtraFilters: false,
+      );
+    }
+  }
+
+  static Future<List<int>> _fetchThermalReportBytes({
+    required PosSession session,
+    required String serverUrl,
+    required String type,
+    String? dateFrom,
+    String? dateTo,
+    String? timeFrom,
+    String? timeTo,
+    bool excludeIncomplete = false,
+    required bool includeExtraFilters,
+  }) async {
     String? failure;
     for (final reportType in _thermalReportTypeAttempts(type)) {
-      final params = <String, String>{'type': reportType};
-      if (dateFrom != null && dateFrom.isNotEmpty) {
-        params['date_from'] = dateFrom;
-      }
-      if (dateTo != null && dateTo.isNotEmpty) {
-        params['date_to'] = dateTo;
-      }
+      final params = thermalReportQuery(
+        type: reportType,
+        dateFrom: dateFrom ?? '',
+        dateTo: dateTo ?? '',
+        timeFrom: timeFrom,
+        timeTo: timeTo,
+        excludeIncomplete: excludeIncomplete,
+        includeExtraFilters: includeExtraFilters,
+      );
+      if (dateFrom == null || dateFrom.isEmpty) params.remove('date_from');
+      if (dateTo == null || dateTo.isEmpty) params.remove('date_to');
 
       final uri = Uri.parse(
         '$serverUrl/api/v1/pos/reports/thermal-print',
@@ -1599,6 +1650,12 @@ class PosReceiptPrinter {
 
       final body = _jsonObject(response.body);
       if (response.statusCode != 200) {
+        final sentExtra = params.containsKey('time_from') ||
+            params.containsKey('time_to') ||
+            params.containsKey('exclude_incomplete');
+        if (sentExtra && reportQueryRejectedFilter(body)) {
+          throw const PosReportFilterRejected();
+        }
         failure = _thermalReportError(body, response.statusCode);
         const retryable = {400, 404, 405, 422};
         if (retryable.contains(response.statusCode)) continue;
@@ -1611,8 +1668,11 @@ class PosReceiptPrinter {
         commands = _slipCommandsForReport(data, type);
       }
       if (commands.isEmpty) {
-        throw StateError('Report has no printable content.');
+        commands = noDataReportCommands(
+          _reportWindowLabel(dateFrom, dateTo, timeFrom, timeTo),
+        );
       }
+      commands = withCompletedScopeLine(data, commands);
 
       final executor = PrintObjectExecutor.fromPayload(data);
       final reportWidth = ReceiptTypography(
@@ -1625,6 +1685,33 @@ class PosReceiptPrinter {
     }
 
     throw StateError(failure ?? 'Failed to fetch report');
+  }
+
+  static String _reportWindowLabel(
+    String? dateFrom,
+    String? dateTo,
+    String? timeFrom,
+    String? timeTo,
+  ) {
+    if (dateFrom == null || dateFrom.isEmpty) return '';
+    final period = PosReportPeriod(
+      preset: PosReportPreset.custom,
+      from: _reportDay(dateFrom),
+      to: _reportDay((dateTo == null || dateTo.isEmpty) ? dateFrom : dateTo),
+      timeFrom: timeFrom,
+      timeTo: timeTo,
+    );
+    return period.printsForLabel;
+  }
+
+  static DateTime _reportDay(String value) {
+    final parts = value.split('-');
+    if (parts.length < 3) return DateTime.now();
+    return DateTime(
+      int.tryParse(parts[0]) ?? 1,
+      int.tryParse(parts[1]) ?? 1,
+      int.tryParse(parts[2]) ?? 1,
+    );
   }
 
   /// Type codes for the existing thermal-print endpoint. The other reports

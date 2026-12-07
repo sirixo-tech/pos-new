@@ -39,13 +39,11 @@ class PosPlanSelectionHeaderCard extends StatelessWidget {
         ? restaurant!.name
         : 'Godavari';
 
-    final subtitle = (branch?.address?.isNotEmpty ?? false)
-        ? branch!.address!
-        : (branch?.name.isNotEmpty ?? false)
-            ? branch!.name
-            : (pos.session?.userEmail?.isNotEmpty ?? false)
-                ? pos.session!.userEmail!
-                : '+91 9949091899';
+    final subtitle = (branch?.name.isNotEmpty ?? false)
+        ? branch!.name.toUpperCase()
+        : (pos.session?.userEmail?.isNotEmpty ?? false)
+            ? pos.session!.userEmail!
+            : '';
 
     final logoUrl = restaurant?.logoUrl;
     final initial = restaurantName.isNotEmpty
@@ -54,9 +52,13 @@ class PosPlanSelectionHeaderCard extends StatelessWidget {
 
     return Container(
       decoration: BoxDecoration(
-        color: const Color(0xFF13151D),
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: const Color(0xFF242836), width: 1.2),
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF6A4524), Color(0xFF2C1B10)],
+        ),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0xFF8A5A32), width: 1),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withValues(alpha: 0.18),
@@ -116,7 +118,8 @@ class PosPlanSelectionHeaderCard extends StatelessWidget {
                                 style: GoogleFonts.inter(
                                   fontSize: 13,
                                   fontWeight: FontWeight.w500,
-                                  color: const Color(0xFF94A3B8),
+                                  color: const Color(0xFFE7D3BE),
+                                  letterSpacing: 0.6,
                                 ),
                               ),
                             ],
@@ -225,9 +228,9 @@ class PosPlanSelectionHeaderCard extends StatelessWidget {
       height: 48,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        color: const Color(0xFF1E2332),
+        color: const Color(0xFFF6E7D4),
         border: Border.all(
-          color: const Color(0xFF33394D),
+          color: const Color(0xFFE7D3BE),
           width: 1.2,
         ),
       ),
@@ -237,7 +240,7 @@ class PosPlanSelectionHeaderCard extends StatelessWidget {
           style: GoogleFonts.inter(
             fontSize: 18,
             fontWeight: FontWeight.w800,
-            color: Colors.white,
+            color: const Color(0xFF3A2412),
           ),
         ),
       ),

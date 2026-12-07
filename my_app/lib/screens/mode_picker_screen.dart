@@ -9,6 +9,7 @@ import 'admin/admin_shell.dart';
 import '../widgets/day_end_reports_sheet.dart';
 import '../l10n/pos_l10n.dart';
 import '../models/pos_models.dart';
+import '../services/pos_report_period.dart';
 import '../services/printing/pos_receipt_printer.dart';
 import '../providers/pos_controller.dart';
 import '../theme/pos_theme.dart';
@@ -232,18 +233,18 @@ class _ModePickerScreenState extends State<ModePickerScreen> {
                 icon: Icons.bar_chart_rounded,
                 onTap: () => DayEndReportsSheet.open(
                   context,
-                  onPrint: (type) async {
+                  onPrint: (type, period) async {
                     final session = pos.session;
                     if (session == null) return;
-                    final now = DateTime.now();
-                    final today =
-                        '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
                     await PosReceiptPrinter.printThermalReport(
                       session: session,
                       serverUrl: session.serverUrl,
                       type: type,
-                      dateFrom: today,
-                      dateTo: today,
+                      dateFrom: period.dateFrom,
+                      dateTo: period.dateTo,
+                      timeFrom: period.timeFrom,
+                      timeTo: period.timeTo,
+                      excludeIncomplete: period.excludeIncomplete,
                     );
                   },
                 ),
