@@ -25,6 +25,7 @@ import '../services/pos_api.dart';
 import '../services/pos_report_period.dart';
 import '../services/pos_display_mode.dart';
 import '../services/pos_pin_prompt_storage.dart';
+import '../services/pos_storage.dart';
 import '../services/printing/print_job_coordinator.dart';
 import '../services/printing/print_skipped.dart';
 import '../services/printing/pos_receipt_printer.dart';
@@ -314,6 +315,7 @@ class _PosShellState extends State<PosShell> with WidgetsBindingObserver {
       _checkPrinterSetupAfterLogin();
       unawaited(_loadKotDockState());
       unawaited(_bootKitchenIfNeeded());
+      unawaited(PosStorage().getMoreMenuHiddenIds());
       unawaited(PosAdminController.warm(context.read<PosApi>(), pos));
     });
   }
@@ -2710,22 +2712,30 @@ class PosRegisterAppBar extends StatelessWidget implements PreferredSizeWidget {
         _HeaderSegment(
           children: [
             if (canUseKitchen && onToggleKotDock != null)
-              _HeaderIconButton(
-                tooltip: context.posText('kitchenDockToggle', 'Kitchen orders'),
-                label: showActionLabels
-                    ? context.posText('kitchenDockTitle', 'Kitchen')
-                    : null,
-                icon: kotDockOpen
-                    ? Icons.soup_kitchen_rounded
-                    : Icons.soup_kitchen_outlined,
-                iconColor: kotOpenCount > 0
-                    ? const Color(0xFFDC2626)
-                    : kotDockOpen
-                    ? accent
-                    : null,
-                badgeCount: kotOpenCount,
-                badgeColor: const Color(0xFFDC2626),
-                onPressed: onToggleKotDock!,
+              ValueListenableBuilder<Set<String>>(
+                valueListenable: PosStorage.moreMenuHiddenNotifier,
+                builder: (context, hiddenIds, _) {
+                  if (hiddenIds.contains('kitchen_display')) {
+                    return const SizedBox.shrink();
+                  }
+                  return _HeaderIconButton(
+                    tooltip: context.posText('kitchenDockToggle', 'Kitchen orders'),
+                    label: showActionLabels
+                        ? context.posText('kitchenDockTitle', 'Kitchen')
+                        : null,
+                    icon: kotDockOpen
+                        ? Icons.soup_kitchen_rounded
+                        : Icons.soup_kitchen_outlined,
+                    iconColor: kotOpenCount > 0
+                        ? const Color(0xFFDC2626)
+                        : kotDockOpen
+                        ? accent
+                        : null,
+                    badgeCount: kotOpenCount,
+                    badgeColor: const Color(0xFFDC2626),
+                    onPressed: onToggleKotDock!,
+                  );
+                },
               ),
             if (!handheld && canAccessAdmin && canViewMenu)
               _HeaderIconButton(

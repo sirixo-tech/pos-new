@@ -1011,6 +1011,7 @@ class PosController extends ChangeNotifier {
       case 'sync':
         return canUseRegister;
       case 'weighing':
+      case 'pos_shift_settings':
         return staffAdminCapabilities.canManageSettings == true;
       case 'status':
       case 'shortcuts':

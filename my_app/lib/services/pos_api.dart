@@ -2190,6 +2190,18 @@ class PosApi {
   }
 
   Future<Map<String, dynamic>> fetchAdminSettings(PosSession session) async {
+    try {
+      return await _fetchAdminSettingsOnce(session);
+    } on PosApiException catch (error) {
+      if (error.statusCode != 401 && error.statusCode != 403) rethrow;
+    }
+    final scoped = await createMenuImportSession(session);
+    return _fetchAdminSettingsOnce(scoped);
+  }
+
+  Future<Map<String, dynamic>> _fetchAdminSettingsOnce(
+    PosSession session,
+  ) async {
     final response = await _client.get(
       Uri.parse('${session.v1BaseUrl}/admin/settings'),
       headers: _adminHeaders(session),
@@ -2208,13 +2220,52 @@ class PosApi {
     required Map<String, dynamic> current,
     required WeighingSettings weighing,
   }) async {
-    await _client.patch(
-      Uri.parse('${session.v1BaseUrl}/admin/settings'),
-      headers: _adminHeaders(session),
-      body: jsonEncode(
-        orderingSettingsUpdate(current: current, weighing: weighing),
+    await _patchAdminSettings(
+      session,
+      orderingSettingsUpdate(current: current, weighing: weighing),
+    );
+  }
+
+  /// Saves `require_shift_for_pos` inside the ordering settings tab, keeping
+  /// all other ordering and weighing fields intact so it stays in sync with web.
+  Future<void> updateRequireShiftForPos(
+    PosSession session, {
+    required Map<String, dynamic> current,
+    required bool requireShiftForPos,
+  }) async {
+    await _patchAdminSettings(
+      session,
+      orderingRequireShiftUpdate(
+        current: current,
+        requireShiftForPos: requireShiftForPos,
       ),
-    ).then(_decode);
+    );
+  }
+
+  Future<void> _patchAdminSettings(
+    PosSession session,
+    Map<String, dynamic> body,
+  ) async {
+    try {
+      await _client
+          .patch(
+            Uri.parse('${session.v1BaseUrl}/admin/settings'),
+            headers: _adminHeaders(session),
+            body: jsonEncode(body),
+          )
+          .then(_decode);
+      return;
+    } on PosApiException catch (error) {
+      if (error.statusCode != 401 && error.statusCode != 403) rethrow;
+    }
+    final scoped = await createMenuImportSession(session);
+    await _client
+        .patch(
+          Uri.parse('${scoped.v1BaseUrl}/admin/settings'),
+          headers: _adminHeaders(scoped),
+          body: jsonEncode(body),
+        )
+        .then(_decode);
   }
 
   Future<PosOpeningHoursPayload> fetchOpeningHours(PosSession session) async {

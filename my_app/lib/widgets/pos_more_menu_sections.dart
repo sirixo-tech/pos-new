@@ -86,6 +86,17 @@ List<PosMoreMenuSection> buildPosMoreMenuSections({
             icon: Icons.admin_panel_settings_rounded,
             label: 'Administration',
           ),
+        if (canManageStore)
+          PosMoreMenuItem(
+            id: 'pos_shift_settings',
+            icon: Icons.lock_outline_rounded,
+            label: 'POS & shifts',
+            subtitle:
+                (context.read<PosController>().bootstrap?.requireShiftForPos ??
+                        false)
+                    ? 'Require open shift: On'
+                    : 'Require open shift: Off',
+          ),
         PosMoreMenuItem(
           id: 'refresh',
           icon: Icons.refresh_rounded,

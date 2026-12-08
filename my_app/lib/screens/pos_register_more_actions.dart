@@ -6,6 +6,7 @@ import '../providers/pos_controller.dart';
 import '../services/pos_display_mode.dart';
 import '../widgets/cart_quick_pay_layout_dialog.dart';
 import '../widgets/pos_local_register_settings.dart';
+import '../widgets/pos_shift_settings_dialog.dart';
 import '../widgets/pos_weighing_settings_dialog.dart';
 import '../widgets/pos_appearance_picker.dart';
 import '../widgets/pos_auto_lock_picker.dart';
@@ -98,6 +99,10 @@ Future<void> handlePosRegisterMoreAction({
   } else if (value == 'weighing') {
     if (context.mounted) {
       await showPosWeighingSettingsDialog(context);
+    }
+  } else if (value == 'pos_shift_settings') {
+    if (context.mounted) {
+      await showPosShiftSettingsDialog(context);
     }
   } else if (value == 'sounds') {
     if (context.mounted) {

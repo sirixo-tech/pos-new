@@ -21,6 +21,11 @@ class PosStorage {
   static Set<String> _moreHidden = {};
   static bool _moreHiddenLoaded = false;
 
+  /// Reactive view of hidden Settings / More menu action IDs so header buttons
+  /// (such as Kitchen) stay in sync when toggled in Customize.
+  static final ValueNotifier<Set<String>> moreMenuHiddenNotifier =
+      ValueNotifier<Set<String>>(const {});
+
   final FlutterSecureStorage _secure;
 
   Future<String?> getLocaleCode() async {
@@ -67,12 +72,14 @@ class PosStorage {
       } catch (_) {}
     }
     _moreHiddenLoaded = true;
+    moreMenuHiddenNotifier.value = Set<String>.unmodifiable(_moreHidden);
     return Set<String>.from(_moreHidden);
   }
 
   Future<void> saveMoreMenuHiddenIds(Set<String> ids) async {
     _moreHidden = Set<String>.from(ids);
     _moreHiddenLoaded = true;
+    moreMenuHiddenNotifier.value = Set<String>.unmodifiable(_moreHidden);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_moreHiddenKey, jsonEncode(_moreHidden.toList()));
   }

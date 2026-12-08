@@ -157,6 +157,42 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     case WM_FONTCHANGE:
       flutter_controller_->engine()->ReloadSystemFonts();
       break;
+    case WM_POWERBROADCAST:
+      if (wparam == PBT_APMRESUMEAUTOMATIC ||
+          wparam == PBT_APMRESUMESUSPEND ||
+          wparam == PBT_POWERSETTINGCHANGE) {
+        if (flutter_controller_) {
+          auto* view = flutter_controller_->view();
+          if (view != nullptr && view->GetNativeWindow() != nullptr) {
+            RECT frame = GetClientArea();
+            ::MoveWindow(view->GetNativeWindow(), frame.left, frame.top,
+                         frame.right - frame.left, frame.bottom - frame.top,
+                         TRUE);
+          }
+          flutter_controller_->ForceRedraw();
+        }
+        ::InvalidateRect(hwnd, nullptr, TRUE);
+      }
+      break;
+    case WM_DISPLAYCHANGE:
+    case WM_USER + 101:
+      if (flutter_controller_) {
+        auto* view = flutter_controller_->view();
+        if (view != nullptr && view->GetNativeWindow() != nullptr) {
+          RECT frame = GetClientArea();
+          ::MoveWindow(view->GetNativeWindow(), frame.left, frame.top,
+                       frame.right - frame.left, frame.bottom - frame.top,
+                       TRUE);
+        }
+        flutter_controller_->ForceRedraw();
+      }
+      ::InvalidateRect(hwnd, nullptr, TRUE);
+      break;
+    case WM_ACTIVATE:
+      if (LOWORD(wparam) != WA_INACTIVE && flutter_controller_) {
+        flutter_controller_->ForceRedraw();
+      }
+      break;
   }
 
   return Win32Window::MessageHandler(hwnd, message, wparam, lparam);

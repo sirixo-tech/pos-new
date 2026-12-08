@@ -121,6 +121,19 @@ class _PosReportPeriodDialogState extends State<PosReportPeriodDialog> {
   }
 
   void _applyCustom() {
+    if (_timeMenu != 0 && _timeInput.text.trim().isNotEmpty) {
+      final parsed = parseReportTime(_timeInput.text);
+      if (parsed != null) {
+        _timesTouched = true;
+        _withTime = true;
+        if (_timeMenu == 1) {
+          _timeFrom = parsed;
+        } else {
+          _timeTo = parsed;
+        }
+        _timeMenu = 0;
+      }
+    }
     if (!_canApply) return;
     final exclude = widget.initial.excludeIncomplete;
     if (!_customOpen && _selected != null && _selected != PosReportPreset.custom) {
@@ -178,6 +191,7 @@ class _PosReportPeriodDialogState extends State<PosReportPeriodDialog> {
   void _selectDay(DateTime day) {
     if (day.isAfter(_today)) return;
     setState(() {
+      _timeMenu = 0;
       if (_from == null || _to != null) {
         _from = day;
         _to = null;
@@ -279,10 +293,15 @@ class _PosReportPeriodDialogState extends State<PosReportPeriodDialog> {
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              context.posText(
-                                'reportsPrintHint',
-                                'Pick a period, then print a report. Today is the default.',
-                              ),
+                              _customOpen
+                                  ? context.posText(
+                                      'reportsSheetHint',
+                                      'Pick a period, then print a report.',
+                                    )
+                                  : context.posText(
+                                      'reportsPrintHint',
+                                      'Pick a period, then print a report. Today is the default.',
+                                    ),
                               style: TextStyle(color: PosTheme.inkMuted, fontSize: 12.5, height: 1.3),
                             ),
                           ],
@@ -406,10 +425,16 @@ class _PosReportPeriodDialogState extends State<PosReportPeriodDialog> {
                     width: 36,
                     height: 36,
                     decoration: BoxDecoration(
-                      color: accent.withValues(alpha: 0.12),
+                      color: _customOpen
+                          ? accent.withValues(alpha: 0.12)
+                          : const Color(0xFFF1F4F9),
                       borderRadius: BorderRadius.circular(12),
                     ),
-                    child: Icon(Icons.calendar_today_outlined, size: 18, color: accent),
+                    child: Icon(
+                      Icons.calendar_today_outlined,
+                      size: 18,
+                      color: _customOpen ? accent : const Color(0xFF141A2E),
+                    ),
                   ),
                   const SizedBox(width: 12),
                   Expanded(
@@ -440,44 +465,51 @@ class _PosReportPeriodDialogState extends State<PosReportPeriodDialog> {
           if (_customOpen) ...[
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-              child: Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  Column(
-                    children: [
-                      _boundRow(context),
-                      const SizedBox(height: 8),
-                      _MonthBoard(
-                      month: _visibleMonth,
-                      months: wide ? 2 : 1,
-                      today: _today,
-                      from: _from,
-                      to: _to,
-                      onSelect: _selectDay,
-                      onPrevious: () => setState(() {
-                        _visibleMonth = DateTime(
-                          _visibleMonth.year,
-                          _visibleMonth.month - 1,
-                        );
-                      }),
-                      onNext: () => setState(() {
-                        _visibleMonth = DateTime(
-                          _visibleMonth.year,
-                          _visibleMonth.month + 1,
-                        );
-                      }),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  minHeight: _timeMenu != 0 ? 364 : 0,
+                ),
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Column(
+                      children: [
+                        _boundRow(context),
+                        const SizedBox(height: 8),
+                        _MonthBoard(
+                        month: _visibleMonth,
+                        months: wide ? 2 : 1,
+                        today: _today,
+                        from: _from,
+                        to: _to,
+                        onSelect: _selectDay,
+                        onPrevious: () => setState(() {
+                          _timeMenu = 0;
+                          _visibleMonth = DateTime(
+                            _visibleMonth.year,
+                            _visibleMonth.month - 1,
+                          );
+                        }),
+                        onNext: () => setState(() {
+                          _timeMenu = 0;
+                          _visibleMonth = DateTime(
+                            _visibleMonth.year,
+                            _visibleMonth.month + 1,
+                          );
+                        }),
+                      ),
+                      ],
                     ),
-                    ],
-                  ),
-                  if (_timeMenu != 0)
-                    Positioned(
-                      top: 78,
-                      left: _timeMenu == 1 ? 0 : null,
-                      right: _timeMenu == 2 ? 0 : null,
-                      width: wide ? 280 : 240,
-                      child: _timeMenuPanel(context),
-                    ),
-                ],
+                    if (_timeMenu != 0)
+                      Positioned(
+                        top: 78,
+                        left: _timeMenu == 1 ? 0 : null,
+                        right: _timeMenu == 2 ? 0 : null,
+                        width: wide ? 280 : 240,
+                        child: _timeMenuPanel(context),
+                      ),
+                  ],
+                ),
               ),
             ),
           ],
@@ -489,7 +521,20 @@ class _PosReportPeriodDialogState extends State<PosReportPeriodDialog> {
                 child: Text(
                   _helper(context),
                   key: const Key('report-range-helper'),
-                  style: TextStyle(color: PosTheme.inkMuted, fontSize: 13),
+                  style: TextStyle(
+                    color: rangeHint(
+                              from: _from,
+                              to: _to,
+                              withTime: _timesTouched,
+                              timeFrom: _timeFrom,
+                              timeTo: _timeTo,
+                              today: _today,
+                            ) ==
+                            PosReportRangeHint.invalidTime
+                        ? const Color(0xFFDC2626)
+                        : PosTheme.inkMuted,
+                    fontSize: 13,
+                  ),
                 ),
               ),
             ),
@@ -1247,6 +1292,9 @@ class _MonthGrid extends StatelessWidget {
               if (value == startDay || value == endDay) return false;
               return !value.isBefore(startDay) && !value.isAfter(endDay);
             }
+            final hasRange = from != null &&
+                to != null &&
+                PosReportPeriod.dateOnly(from!) != PosReportPeriod.dateOnly(to!);
             final roundLeft = middle &&
                 (day.weekday == DateTime.sunday || !middleDay(prev));
             final roundRight = middle &&
@@ -1257,6 +1305,32 @@ class _MonthGrid extends StatelessWidget {
               child: Stack(
                 alignment: Alignment.center,
                 children: [
+                  if (hasRange && start && day.weekday != DateTime.saturday)
+                    Positioned.fill(
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: FractionallySizedBox(
+                          widthFactor: 0.5,
+                          child: Container(
+                            margin: const EdgeInsets.symmetric(vertical: 4),
+                            color: const Color(0xFFFDEBDD),
+                          ),
+                        ),
+                      ),
+                    ),
+                  if (hasRange && end && day.weekday != DateTime.sunday)
+                    Positioned.fill(
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: FractionallySizedBox(
+                          widthFactor: 0.5,
+                          child: Container(
+                            margin: const EdgeInsets.symmetric(vertical: 4),
+                            color: const Color(0xFFFDEBDD),
+                          ),
+                        ),
+                      ),
+                    ),
                   if (middle)
                     Positioned.fill(
                       child: Container(
@@ -1324,10 +1398,68 @@ class PosReportFilterBar extends StatelessWidget {
     if (next != null) onChanged(next);
   }
 
+  String _clockLabel(String hhmm) {
+    final parts = hhmm.split(':');
+    final hour = int.tryParse(parts.first) ?? 0;
+    final minute = parts.length > 1 ? int.tryParse(parts[1]) ?? 0 : 0;
+    return DateFormat('h:mm a').format(DateTime(2026, 1, 1, hour, minute));
+  }
+
+  String _rangeHeadline() {
+    final start = PosReportPeriod.dateOnly(period.from);
+    final end = PosReportPeriod.dateOnly(period.to);
+    final hasTimes =
+        (period.timeFrom != null && period.timeFrom!.isNotEmpty) ||
+        (period.timeTo != null && period.timeTo!.isNotEmpty);
+    final fromTime = _clockLabel(period.timeFrom ?? '00:00');
+    final toTime = _clockLabel(period.timeTo ?? '23:59');
+    if (start == end) {
+      final date = DateFormat('dd MMM yyyy').format(start);
+      return hasTimes ? '$date · $fromTime – $toTime' : date;
+    }
+    if (hasTimes) {
+      return '${DateFormat('dd MMM').format(start)}, $fromTime – ${DateFormat('dd MMM').format(end)}, $toTime';
+    }
+    if (start.year == end.year && start.month == end.month) {
+      return '${start.day.toString().padLeft(2, '0')} – ${DateFormat('dd MMM yyyy').format(end)}';
+    }
+    if (start.year == end.year) {
+      return '${DateFormat('dd MMM').format(start)} – ${DateFormat('dd MMM yyyy').format(end)}';
+    }
+    return '${DateFormat('dd MMM yyyy').format(start)} – ${DateFormat('dd MMM yyyy').format(end)}';
+  }
+
+  String _badgeLabel(BuildContext context) {
+    return switch (period.preset) {
+      PosReportPreset.today => context.posText('reportsPresetToday', 'Today'),
+      PosReportPreset.yesterday =>
+        context.posText('reportsPresetYesterday', 'Yesterday'),
+      PosReportPreset.last7Days =>
+        context.posText('reportsPresetLast7', 'Last 7 days'),
+      PosReportPreset.last30Days =>
+        context.posText('reportsPresetLast30', 'Last 30 days'),
+      PosReportPreset.thisMonth =>
+        context.posText('reportsPresetThisMonth', 'This month'),
+      PosReportPreset.lastMonth =>
+        context.posText('reportsPresetLastMonth', 'Last month'),
+      PosReportPreset.custom => reportDurationLabel(
+          from: period.from,
+          to: period.to,
+          timeFrom: period.timeFrom,
+          timeTo: period.timeTo,
+        ),
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
     PosTheme.bind(context);
     final branch = branchName?.trim();
+    final isToday = period.preset == PosReportPreset.today;
+    final badgeBg =
+        isToday ? const Color(0xFFDDF6E8) : const Color(0xFFFFF1E8);
+    final badgeFg =
+        isToday ? const Color(0xFF178A45) : const Color(0xFFE85D04);
     return Material(
       color: PosTheme.surface,
       borderRadius: BorderRadius.circular(PosTheme.radiusMd),
@@ -1342,90 +1474,109 @@ class PosReportFilterBar extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              children: [
-                Expanded(
-                  child: InkWell(
-                    key: const Key('report-prints-for'),
-                    onTap: () => _open(context),
-                    borderRadius: BorderRadius.circular(12),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'PRINTS FOR',
-                          style: TextStyle(
-                            color: PosTheme.inkMuted,
-                            fontSize: 10,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: 0.6,
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        Row(
+            InkWell(
+              key: const Key('report-prints-for'),
+              onTap: () => _open(context),
+              borderRadius: BorderRadius.circular(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Row(
                           children: [
-                            Icon(Icons.calendar_today_outlined, size: 16, color: PosTheme.inkMuted),
-                            const SizedBox(width: 6),
-                            Flexible(
-                              child: Text(
-                                DateFormat('dd MMM yyyy').format(period.from),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+                            Text(
+                              'PRINTS FOR',
+                              style: TextStyle(
+                                color: PosTheme.inkMuted,
+                                fontSize: 10,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: 0.6,
                               ),
                             ),
-                            if (period.preset == PosReportPreset.today) ...[
-                              const SizedBox(width: 8),
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFFDDF6E8),
-                                  borderRadius: BorderRadius.circular(20),
-                                ),
-                                child: const Text(
-                                  'Today',
+                            if (branch != null && branch.isNotEmpty) ...[
+                              Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 6),
+                                child: Text(
+                                  '·',
                                   style: TextStyle(
-                                    color: Color(0xFF178A45),
+                                    color: PosTheme.inkFaint,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                              Icon(Icons.place_outlined, size: 13, color: PosTheme.inkMuted),
+                              const SizedBox(width: 2),
+                              Flexible(
+                                child: Text(
+                                  branch,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: PosTheme.inkMuted,
+                                    fontSize: 11.5,
                                     fontWeight: FontWeight.w700,
-                                    fontSize: 12,
                                   ),
                                 ),
                               ),
                             ],
                           ],
                         ),
-                        if (branch != null && branch.isNotEmpty) ...[
-                          const SizedBox(height: 6),
-                          Row(
-                            children: [
-                              Icon(Icons.place_outlined, size: 15, color: PosTheme.inkMuted),
-                              const SizedBox(width: 4),
-                              Expanded(
-                                child: Text(
-                                  branch,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(fontWeight: FontWeight.w700),
-                                ),
-                              ),
-                            ],
+                      ),
+                      const SizedBox(width: 8),
+                      OutlinedButton(
+                        onPressed: () => _open(context),
+                        style: OutlinedButton.styleFrom(
+                          shape: const StadiumBorder(),
+                          foregroundColor: PosTheme.ink,
+                          side: const BorderSide(color: Color(0xFFD9DDE5)),
+                          backgroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                          minimumSize: const Size(0, 30),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          textStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                        ),
+                        child: const Text('Change'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      Icon(Icons.calendar_today_outlined, size: 15, color: PosTheme.inkMuted),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          _rangeHeadline(),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: (period.timeFrom != null || period.timeTo != null) ? 13 : 14.5,
                           ),
-                        ],
-                      ],
-                    ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: badgeBg,
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Text(
+                          _badgeLabel(context),
+                          style: TextStyle(
+                            color: badgeFg,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 11.5,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-                OutlinedButton(
-                  onPressed: () => _open(context),
-                  style: OutlinedButton.styleFrom(
-                    shape: const StadiumBorder(),
-                    foregroundColor: PosTheme.ink,
-                    side: const BorderSide(color: Color(0xFFD9DDE5)),
-                    backgroundColor: Colors.white,
-                  ),
-                  child: const Text('Change'),
-                ),
-              ],
+                ],
+              ),
             ),
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 8),

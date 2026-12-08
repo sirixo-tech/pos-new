@@ -231,6 +231,41 @@ Map<String, dynamic> orderingSettingsUpdate({
   return body;
 }
 
+/// Ordering-tab body for `PATCH /api/v1/admin/settings` updating only
+/// `require_shift_for_pos` while preserving all other ordering & weighing keys.
+Map<String, dynamic> orderingRequireShiftUpdate({
+  required Map<String, dynamic> current,
+  required bool requireShiftForPos,
+}) {
+  final source = _orderingSource(current);
+  final body = <String, dynamic>{'tab': 'ordering'};
+  for (final key in _orderingFlagKeys) {
+    if (!source.containsKey(key)) continue;
+    body[key] = _settingsFlag(source[key]);
+  }
+  for (final key in _orderingValueKeys) {
+    if (!source.containsKey(key)) continue;
+    body[key] = source[key];
+  }
+  final previousWeighing = _stringKeyMap(source['weighing']);
+  if (previousWeighing != null) {
+    body['weighing'] = previousWeighing;
+  }
+  body['require_shift_for_pos'] = _settingsFlag(requireShiftForPos);
+  return body;
+}
+
+/// Reads `require_shift_for_pos` from a `/api/v1/admin/settings` document.
+bool? parseRequireShiftForPos(Map<String, dynamic> current) {
+  final source = _orderingSource(current);
+  if (!source.containsKey('require_shift_for_pos')) return null;
+  final raw = source['require_shift_for_pos'];
+  if (raw is bool) return raw;
+  if (raw is num) return raw != 0;
+  final text = raw?.toString().trim().toLowerCase();
+  return text == 'true' || text == '1' || text == 'yes';
+}
+
 /// EAN-13 variable-measure codes for in-store weighed labels.
 ///
 /// `[prefix][PLU][value, 5 digits][check]` — see the weighed-items spec.

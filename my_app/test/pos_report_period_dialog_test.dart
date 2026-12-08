@@ -175,7 +175,8 @@ void main() {
     );
 
     expect(find.text('PRINTS FOR'), findsOneWidget);
-    expect(find.text('30 Nov 2026'), findsOneWidget);
+    expect(find.text('30 Nov – 06 Dec 2026'), findsOneWidget);
+    expect(find.text('7 days'), findsOneWidget);
     expect(find.text('BANGALORE'), findsOneWidget);
     expect(
       find.text('Exclude drafts, failed, cancelled & abandoned'),

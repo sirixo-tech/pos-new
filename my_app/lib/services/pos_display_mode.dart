@@ -27,9 +27,11 @@ class PosDisplayMode {
       supportsDesktopFullscreen || supportsImmersiveUi;
 
   /// macOS native fullscreen (`toggleFullScreen`) leaves a frozen duplicate
-  /// window behind the live one — use zoom/maximize instead.
+  /// window behind the live one, and Windows borderless `WS_POPUP` fullscreen
+  /// hides the title bar / close button and can trap users on a blank ANGLE
+  /// surface after sleep/resume — use maximize instead on both.
   static bool get _usesNativeFullscreen =>
-      supportsDesktopFullscreen && !Platform.isMacOS;
+      supportsDesktopFullscreen && !Platform.isMacOS && !Platform.isWindows;
 
   static Future<void> initialize() async {
     if (kIsWeb) return;
@@ -47,6 +49,7 @@ class PosDisplayMode {
         fullScreen: false,
       );
       await windowManager.waitUntilReadyToShow(options);
+      await windowManager.setPreventClose(false);
       // Await these operations directly: the plugin's callback is a
       // VoidCallback, so async failures inside it would escape initialization.
       await windowManager.show();
@@ -82,12 +85,18 @@ class PosDisplayMode {
   }
 
   static Future<void> _applyDesktopImmersive(bool enabled) async {
-    if (Platform.isMacOS) {
+    if (Platform.isMacOS || Platform.isWindows) {
       if (!await windowManager.isVisible()) return;
 
+      if (Platform.isWindows && await windowManager.isFullScreen()) {
+        await windowManager.setFullScreen(false);
+      }
+
       if (enabled) {
-        // Avoid window_manager "Resize timed out" during first show.
-        await Future<void>.delayed(const Duration(milliseconds: 350));
+        if (Platform.isMacOS) {
+          // Avoid window_manager "Resize timed out" during first show.
+          await Future<void>.delayed(const Duration(milliseconds: 350));
+        }
         if (!await windowManager.isMaximized()) {
           await windowManager.maximize();
         }
