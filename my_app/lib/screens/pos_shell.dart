@@ -1816,6 +1816,22 @@ class _SearchStripState extends State<_SearchStrip> {
     widget.onClear();
   }
 
+  List<MenuItem>? _lastVoiceItems;
+  List<String> _cachedVoiceNames = const [];
+
+  List<String> _voiceNamesFor(List<MenuItem> items) {
+    if (identical(_lastVoiceItems, items)) return _cachedVoiceNames;
+    _lastVoiceItems = items;
+    _cachedVoiceNames = [
+      for (final item in items) ...[
+        item.name,
+        for (final translation in item.translations.values)
+          if (translation['name'] != null) translation['name']!,
+      ],
+    ];
+    return _cachedVoiceNames;
+  }
+
   @override
   Widget build(BuildContext context) {
     final denseColorCards = context.select(
@@ -1844,6 +1860,9 @@ class _SearchStripState extends State<_SearchStrip> {
           final weighingOn = context.select<PosController, bool>(
             (pos) => pos.bootstrap?.restaurant.weighing.enabled == true,
           );
+          final flatItems = context.select<PosController, List<MenuItem>>(
+            (pos) => pos.flatItems,
+          );
           final search = PosSearchField(
             controller: widget.controller,
             focusNode: widget.focusNode,
@@ -1852,13 +1871,7 @@ class _SearchStripState extends State<_SearchStrip> {
             onSubmitted: widget.onSubmitted,
             onScan: widget.onScan,
             voiceSearch: true,
-            voiceItemNames: [
-              for (final item in context.watch<PosController>().flatItems) ...[
-                item.name,
-                for (final translation in item.translations.values)
-                  if (translation['name'] != null) translation['name']!,
-              ],
-            ],
+            voiceItemNames: _voiceNamesFor(flatItems),
             onHeldQr: held == null || widget.onHeldQr == null
                 ? null
                 : () => widget.onHeldQr!(held),

@@ -1,7 +1,6 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:google_fonts/google_fonts.dart';
 
 import '../l10n/pos_l10n.dart';
 import '../models/pos_models.dart';
@@ -1056,7 +1055,7 @@ class _PosMenuItemCardState extends State<PosMenuItemCard> {
   }) {
     // 15px semi-bold price — readable without overpowering the card.
     final actionHeight = widget.compact ? 28.6 : 33.0;
-    final priceStyle = GoogleFonts.inter(
+    final priceStyle = TextStyle(
       color: primary,
       fontWeight: FontWeight.w600,
       fontSize: widget.compact ? 14.3 : 15.4,
@@ -1064,7 +1063,7 @@ class _PosMenuItemCardState extends State<PosMenuItemCard> {
       letterSpacing: -0.025 * 14,
       fontFeatures: const [FontFeature.tabularFigures()],
     );
-    final fromLabelStyle = GoogleFonts.inter(
+    final fromLabelStyle = TextStyle(
       color: PosTheme.inkFaint,
       fontWeight: FontWeight.w600,
       fontSize: 10,

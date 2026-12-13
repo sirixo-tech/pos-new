@@ -198,8 +198,13 @@ Win32Window::MessageHandler(HWND hwnd,
       return 0;
     }
     case WM_SIZE: {
+      if (wparam == SIZE_MINIMIZED) {
+        return 0;
+      }
       RECT rect = GetClientArea();
-      if (child_content_ != nullptr) {
+      if (child_content_ != nullptr &&
+          rect.right > rect.left &&
+          rect.bottom > rect.top) {
         // Size and position the child window.
         MoveWindow(child_content_, rect.left, rect.top, rect.right - rect.left,
                    rect.bottom - rect.top, TRUE);

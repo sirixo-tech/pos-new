@@ -31,7 +31,11 @@ class ScannerConnectionService extends ChangeNotifier
   );
   DateTime? _lastInputAt;
   Timer? _timer;
+  Timer? _resumeTimer;
   bool _started = false;
+  bool _disposed = false;
+  bool _inFlight = false;
+  bool _backgrounded = false;
 
   ScannerConnectionStatus get status => _status;
   DateTime? get lastInputAt => _lastInputAt;
@@ -44,14 +48,21 @@ class ScannerConnectionService extends ChangeNotifier
     return _status.message;
   }
 
+  void _startPollingTimer() {
+    _timer?.cancel();
+    if (_disposed || _backgrounded) return;
+    _timer = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (!_inFlight && !_backgrounded) {
+        unawaited(refresh());
+      }
+    });
+  }
+
   Future<void> start() async {
     if (_started) return;
     _started = true;
     await refresh();
-    _timer?.cancel();
-    _timer = Timer.periodic(const Duration(seconds: 5), (_) {
-      unawaited(refresh());
-    });
+    _startPollingTimer();
   }
 
   void markInput() {
@@ -61,24 +72,58 @@ class ScannerConnectionService extends ChangeNotifier
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_disposed || !_started) return;
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      _backgrounded = true;
+      _timer?.cancel();
+      _timer = null;
+      _resumeTimer?.cancel();
+      _resumeTimer = null;
+      return;
+    }
     if (state == AppLifecycleState.resumed) {
-      unawaited(refresh());
+      _backgrounded = false;
+      _startPollingTimer();
+      _resumeTimer?.cancel();
+      _resumeTimer = Timer(const Duration(milliseconds: 500), () {
+        if (!_disposed && !_backgrounded) {
+          unawaited(refresh());
+        }
+      });
     }
   }
 
   Future<void> refresh() async {
-    _status = await readScannerConnectionStatus();
-    notifyListeners();
+    if (_disposed || _inFlight) return;
+    _inFlight = true;
+    try {
+      final next = await readScannerConnectionStatus();
+      if (_disposed || next == null) return;
+      if (next.connected == _status.connected &&
+          next.deviceCount == _status.deviceCount &&
+          next.message == _status.message &&
+          next.hasHardwareKeyboard == _status.hasHardwareKeyboard) {
+        return;
+      }
+      _status = next;
+      notifyListeners();
+    } finally {
+      _inFlight = false;
+    }
   }
 
   @override
   void dispose() {
+    _disposed = true;
     _timer?.cancel();
+    _resumeTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
-  static Future<ScannerConnectionStatus> readScannerConnectionStatus() async {
+  static Future<ScannerConnectionStatus?> readScannerConnectionStatus() async {
     for (final channel in _channels) {
       try {
         final result = await channel.invokeMapMethod<String, Object?>(
@@ -100,7 +145,8 @@ class ScannerConnectionService extends ChangeNotifier
         );
       } on MissingPluginException {
         continue;
-      } on PlatformException {
+      } on PlatformException catch (error) {
+        if (error.code == 'SCANNER_BUSY') return null;
         return (
           connected: false,
           deviceCount: 0,

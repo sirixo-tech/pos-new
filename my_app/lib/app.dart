@@ -80,6 +80,7 @@ class _ServeAiPosAppState extends State<ServeAiPosApp>
   late final PosRegisterPreferences _registerPreferences;
   late final PosApi _api;
   late final WindowCloseGuard _windowCloseGuard;
+  bool _appBackgrounded = false;
 
   ScannerConnectionService get _scannerStatus {
     final existing = _scannerStatusOrNull;
@@ -210,17 +211,34 @@ class _ServeAiPosAppState extends State<ServeAiPosApp>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     switch (state) {
       case AppLifecycleState.resumed:
+        if (_appBackgrounded && mounted) {
+          setState(() => _appBackgrounded = false);
+        }
         _connectivity.noteAppBackgrounded(false);
         unawaited(_connectivity.checkConnectivity());
         unawaited(_syncService.syncPendingOrders(includeFailed: true));
         unawaited(_kitchenController.refresh());
-        PosDisplayMode.apply();
-      case AppLifecycleState.inactive:
+        // On Windows, let native minimize/restore handle window state without
+        // firing nested window_manager resize/maximize calls mid-restore.
+        if (kIsWeb || !Platform.isWindows) {
+          PosDisplayMode.apply();
+        }
       case AppLifecycleState.paused:
       case AppLifecycleState.hidden:
       case AppLifecycleState.detached:
+        if (!_appBackgrounded && mounted) {
+          setState(() => _appBackgrounded = true);
+        }
+        _connectivity.noteAppBackgrounded(true);
+      case AppLifecycleState.inactive:
         _connectivity.noteAppBackgrounded(true);
     }
+  }
+
+  @override
+  void didHaveMemoryPressure() {
+    super.didHaveMemoryPressure();
+    PaintingBinding.instance.imageCache.clear();
   }
 
   @override
@@ -291,7 +309,7 @@ class _ServeAiPosAppState extends State<ServeAiPosApp>
                         fit: StackFit.expand,
                         children: [
                           TickerMode(
-                            enabled: !locked,
+                            enabled: !locked && !_appBackgrounded,
                             child: IgnorePointer(
                               ignoring: locked,
                               child: Stack(
@@ -303,7 +321,11 @@ class _ServeAiPosAppState extends State<ServeAiPosApp>
                               ),
                             ),
                           ),
-                          if (locked) const LockScreen(),
+                          if (locked)
+                            TickerMode(
+                              enabled: !_appBackgrounded,
+                              child: const LockScreen(),
+                            ),
                           const KotPrintFailureHost(),
                         ],
                       ),

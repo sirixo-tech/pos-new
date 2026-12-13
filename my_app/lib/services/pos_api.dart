@@ -247,8 +247,33 @@ class AuthOptions {
   }
 }
 
+/// Wraps the default [http.Client] with a safe per-request timeout so dead
+/// keep-alive TCP sockets after Windows/Android sleep never hang indefinitely.
+class _PosTimeoutClient extends http.BaseClient {
+  _PosTimeoutClient(this._inner);
+
+  final http.Client _inner;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) {
+    final path = request.url.path.toLowerCase();
+    final isLongOp = path.contains('/ai/') || path.contains('/menu-import');
+    final limit = isLongOp
+        ? const Duration(seconds: 185)
+        : const Duration(seconds: 30);
+    return _inner.send(request).timeout(limit);
+  }
+
+  @override
+  void close() {
+    _inner.close();
+    super.close();
+  }
+}
+
 class PosApi {
-  PosApi({http.Client? client}) : _client = client ?? http.Client();
+  PosApi({http.Client? client})
+      : _client = client ?? _PosTimeoutClient(http.Client());
 
   static String get appVersion => PosAppInfo.version;
 

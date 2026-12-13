@@ -494,36 +494,38 @@ class _LockBreathingBadgeState extends State<_LockBreathingBadge>
   @override
   Widget build(BuildContext context) {
     final soft = posAccentSoft(widget.accent);
-    return AnimatedBuilder(
-      animation: _controller,
-      builder: (context, child) {
-        return Transform.scale(
-          scale: _scale.value,
-          child: Container(
-            width: 52,
-            height: 52,
-            decoration: BoxDecoration(
-              color: soft.bg,
-              shape: BoxShape.circle,
-              border: Border.all(
-                color: widget.accent.withValues(alpha: 0.22 + _glow.value * 0.35),
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: widget.accent.withValues(alpha: _glow.value),
-                  blurRadius: 18,
-                  spreadRadius: 0,
+    return RepaintBoundary(
+      child: AnimatedBuilder(
+        animation: _controller,
+        builder: (context, child) {
+          return Transform.scale(
+            scale: _scale.value,
+            child: Container(
+              width: 52,
+              height: 52,
+              decoration: BoxDecoration(
+                color: soft.bg,
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: widget.accent.withValues(alpha: 0.22 + _glow.value * 0.35),
                 ),
-              ],
+                boxShadow: [
+                  BoxShadow(
+                    color: widget.accent.withValues(alpha: _glow.value),
+                    blurRadius: 18,
+                    spreadRadius: 0,
+                  ),
+                ],
+              ),
+              child: child,
             ),
-            child: child,
-          ),
-        );
-      },
-      child: Icon(
-        Icons.lock_rounded,
-        color: soft.fg,
-        size: 24,
+          );
+        },
+        child: Icon(
+          Icons.lock_rounded,
+          color: soft.fg,
+          size: 24,
+        ),
       ),
     );
   }
@@ -659,6 +661,9 @@ class _PinCursorState extends State<_PinCursor>
     duration: const Duration(milliseconds: 900),
   )..repeat(reverse: true);
 
+  late final Animation<double> _opacity = Tween<double>(begin: 0.25, end: 1)
+      .animate(CurvedAnimation(parent: _controller, curve: Curves.easeInOut));
+
   @override
   void dispose() {
     _controller.dispose();
@@ -668,16 +673,16 @@ class _PinCursorState extends State<_PinCursor>
   @override
   Widget build(BuildContext context) {
     final accent = Theme.of(context).colorScheme.primary;
-    return FadeTransition(
-      opacity: Tween<double>(begin: 0.25, end: 1).animate(
-        CurvedAnimation(parent: _controller, curve: Curves.easeInOut),
-      ),
-      child: Container(
-        width: 2,
-        height: 20,
-        decoration: BoxDecoration(
-          color: accent,
-          borderRadius: BorderRadius.circular(2),
+    return RepaintBoundary(
+      child: FadeTransition(
+        opacity: _opacity,
+        child: Container(
+          width: 2,
+          height: 20,
+          decoration: BoxDecoration(
+            color: accent,
+            borderRadius: BorderRadius.circular(2),
+          ),
         ),
       ),
     );

@@ -182,6 +182,7 @@ class AdminMenuImagePickerSection extends StatelessWidget {
       return CachedNetworkImage(
         imageUrl: imageUrl!,
         fit: BoxFit.cover,
+        memCacheWidth: 640,
         placeholder: (_, _) => ColoredBox(
           color: PosTheme.surfaceMuted,
           child: const Center(child: CircularProgressIndicator()),
@@ -322,6 +323,12 @@ class AdminMenuThumb extends StatelessWidget {
           ? CachedNetworkImage(
               imageUrl: imageUrl!,
               fit: BoxFit.cover,
+              memCacheWidth: (size * MediaQuery.devicePixelRatioOf(context))
+                  .round()
+                  .clamp(64, 256),
+              memCacheHeight: (size * MediaQuery.devicePixelRatioOf(context))
+                  .round()
+                  .clamp(64, 256),
               placeholder: (_, _) =>
                   Icon(icon, size: size * 0.42, color: PosTheme.inkFaint),
               errorWidget: (_, _, _) =>

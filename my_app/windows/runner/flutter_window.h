@@ -6,7 +6,11 @@
 #include <flutter/method_channel.h>
 #include <flutter/encodable_value.h>
 
+#include <atomic>
+#include <deque>
+#include <functional>
 #include <memory>
+#include <mutex>
 
 #include "win32_window.h"
 #include "menu_speech.h"
@@ -29,6 +33,16 @@ class FlutterWindow : public Win32Window {
                          LPARAM const lparam) noexcept override;
 
  private:
+  struct PlatformTaskQueue {
+    std::mutex mutex;
+    std::deque<std::function<void()>> tasks;
+    HWND hwnd = nullptr;
+    bool alive = true;
+  };
+
+  void DrainPlatformTasks();
+  void RecoverFlutterSurface(HWND hwnd);
+
   // The project to run.
   flutter::DartProject project_;
 
@@ -39,6 +53,9 @@ class FlutterWindow : public Win32Window {
   std::unique_ptr<WindowsScale> windows_scale_;
   std::unique_ptr<TouchKeyboard> touch_keyboard_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> scanner_status_;
+  std::shared_ptr<PlatformTaskQueue> platform_tasks_;
+  std::shared_ptr<std::atomic<bool>> scanner_in_flight_;
+  bool is_minimized_ = false;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

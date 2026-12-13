@@ -500,6 +500,7 @@ class _ProductHeader extends StatelessWidget {
                     CachedNetworkImage(
                       imageUrl: imageUrl,
                       fit: BoxFit.cover,
+                      memCacheWidth: 640,
                       placeholder: (_, _) => _imagePlaceholder(accent),
                       errorWidget: (_, _, _) => _imagePlaceholder(accent),
                     )

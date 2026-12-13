@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:image_picker_android/image_picker_android.dart';
 import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
@@ -12,6 +14,15 @@ import 'services/windows_preferences_recovery.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Cap decoded image memory so large menus do not OOM low-RAM POS devices.
+  final imageCache = PaintingBinding.instance.imageCache;
+  if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
+    imageCache.maximumSize = 120;
+    imageCache.maximumSizeBytes = 48 << 20; // 48 MB
+  } else {
+    imageCache.maximumSize = 200;
+    imageCache.maximumSizeBytes = 80 << 20; // 80 MB
+  }
   // Repair malformed Windows preferences before theme, locale, session or
   // display services request the shared singleton.
   try {

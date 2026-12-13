@@ -130,6 +130,8 @@ class _PosUpsellSheetBody extends StatelessWidget {
                               ? CachedNetworkImage(
                                   imageUrl: imageUrl,
                                   fit: BoxFit.cover,
+                                  memCacheWidth: 144,
+                                  memCacheHeight: 144,
                                 )
                               : ColoredBox(color: Colors.grey.shade200),
                         ),

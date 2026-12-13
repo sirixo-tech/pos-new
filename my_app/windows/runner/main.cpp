@@ -5,8 +5,30 @@
 #include "flutter_window.h"
 #include "utils.h"
 
+namespace {
+
+// Opt out of Windows 11 EcoQoS background throttling so the POS stays
+// responsive for instant restore and background order alerts when minimized.
+void DisableProcessPowerThrottling() {
+  using SetProcessInformationFn = BOOL(WINAPI*)(HANDLE, PROCESS_INFORMATION_CLASS,
+                                                LPVOID, DWORD);
+  HMODULE kernel32 = ::GetModuleHandleW(L"kernel32.dll");
+  if (kernel32 == nullptr) return;
+  auto set_info = reinterpret_cast<SetProcessInformationFn>(
+      ::GetProcAddress(kernel32, "SetProcessInformation"));
+  if (set_info == nullptr) return;
+  PROCESS_POWER_THROTTLING_STATE state{};
+  state.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
+  state.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
+  state.StateMask = 0;
+  set_info(::GetCurrentProcess(), ProcessPowerThrottling, &state, sizeof(state));
+}
+
+}  // namespace
+
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
+  DisableProcessPowerThrottling();
   // Enforce a single running instance so auto-start or re-launching the icon
   // brings the existing window to the front instead of opening a duplicate app.
   HANDLE single_instance_mutex =

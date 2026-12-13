@@ -30,7 +30,9 @@ class PrinterStatusService extends ChangeNotifier with WidgetsBindingObserver {
   bool _probing = false;
   bool _started = false;
   bool _hasProbed = false;
+  bool _backgrounded = false;
   Timer? _timer;
+  Timer? _resumeTimer;
   StreamSubscription<dynamic>? _usbHardware;
   Future<void>? _flight;
   bool _queued = false;
@@ -40,6 +42,14 @@ class PrinterStatusService extends ChangeNotifier with WidgetsBindingObserver {
   bool get probing => _probing;
   bool get hasProbed => _hasProbed;
 
+  void _startPollingTimer() {
+    _timer?.cancel();
+    if (_disposed || _backgrounded) return;
+    _timer = Timer.periodic(_pollInterval, (_) {
+      if (!_probing && !_backgrounded) unawaited(refresh());
+    });
+  }
+
   Future<void> start() async {
     if (_started) return;
     _started = true;
@@ -48,16 +58,31 @@ class PrinterStatusService extends ChangeNotifier with WidgetsBindingObserver {
     _usbHardware ??= PosReceiptPrinter.watchUsbHardware(() {
       unawaited(refresh());
     });
-    _timer?.cancel();
-    _timer = Timer.periodic(_pollInterval, (_) {
-      if (!_probing) unawaited(refresh());
-    });
+    _startPollingTimer();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_disposed || !_started) return;
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      _backgrounded = true;
+      _timer?.cancel();
+      _timer = null;
+      _resumeTimer?.cancel();
+      _resumeTimer = null;
+      return;
+    }
     if (state == AppLifecycleState.resumed) {
-      unawaited(refresh(allowBluetoothScan: true));
+      _backgrounded = false;
+      _startPollingTimer();
+      _resumeTimer?.cancel();
+      _resumeTimer = Timer(const Duration(milliseconds: 650), () {
+        if (!_disposed && !_backgrounded) {
+          unawaited(refresh(allowBluetoothScan: true));
+        }
+      });
     }
   }
 
@@ -196,6 +221,7 @@ class PrinterStatusService extends ChangeNotifier with WidgetsBindingObserver {
   void dispose() {
     _disposed = true;
     _timer?.cancel();
+    _resumeTimer?.cancel();
     unawaited(_usbHardware?.cancel());
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();

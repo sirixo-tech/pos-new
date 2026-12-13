@@ -5,9 +5,12 @@
 #include <vector>
 #include <string>
 #include <stdexcept>
+#include <thread>
 #include <flutter/standard_method_codec.h>
 
 namespace {
+
+constexpr UINT kPlatformTaskMessage = WM_USER + 102;
 
 // Windows 10 TabTip and the Windows 11 touch keyboard. A key press activates
 // that window, and Flutter then drops the text connection, so typed letters
@@ -69,8 +72,24 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
+  platform_tasks_ = std::make_shared<PlatformTaskQueue>();
+  platform_tasks_->hwnd = GetHandle();
+  scanner_in_flight_ = std::make_shared<std::atomic<bool>>(false);
+
+  auto tasks = platform_tasks_;
+  auto post_to_platform = [tasks](std::function<void()> fn) {
+    HWND target = nullptr;
+    {
+      std::lock_guard<std::mutex> lock(tasks->mutex);
+      if (!tasks->alive || tasks->hwnd == nullptr) return;
+      tasks->tasks.push_back(std::move(fn));
+      target = tasks->hwnd;
+    }
+    ::PostMessageW(target, kPlatformTaskMessage, 0, 0);
+  };
+
   windows_printer_ = std::make_unique<WindowsPrinter>(
-      flutter_controller_->engine()->messenger());
+      flutter_controller_->engine()->messenger(), post_to_platform);
   windows_scale_ = std::make_unique<WindowsScale>(
       flutter_controller_->engine()->messenger());
   touch_keyboard_ = std::make_unique<TouchKeyboard>(
@@ -78,17 +97,36 @@ bool FlutterWindow::OnCreate() {
   scanner_status_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
       flutter_controller_->engine()->messenger(), "pos_main/scanner_status",
       &flutter::StandardMethodCodec::GetInstance());
-  scanner_status_->SetMethodCallHandler([](const auto& call, auto result) {
-    if (call.method_name() != "getStatus") {
-      result->NotImplemented();
-      return;
-    }
-    try {
-      result->Success(flutter::EncodableValue(ScannerStatus()));
-    } catch (const std::exception& error) {
-      result->Error("SCANNER_STATUS", error.what());
-    }
-  });
+  auto in_flight = scanner_in_flight_;
+  scanner_status_->SetMethodCallHandler(
+      [post_to_platform, in_flight](const auto& call, auto raw_result) {
+        if (call.method_name() != "getStatus") {
+          raw_result->NotImplemented();
+          return;
+        }
+        bool expected = false;
+        if (!in_flight->compare_exchange_strong(expected, true)) {
+          raw_result->Error("SCANNER_BUSY", "Scanner check already in progress.");
+          return;
+        }
+        std::shared_ptr<flutter::MethodResult<flutter::EncodableValue>> result(
+            raw_result.release());
+        std::thread([post_to_platform, in_flight, result]() {
+          try {
+            auto status = ScannerStatus();
+            in_flight->store(false);
+            post_to_platform([result, status = std::move(status)]() {
+              result->Success(flutter::EncodableValue(status));
+            });
+          } catch (const std::exception& error) {
+            std::string message = error.what();
+            in_flight->store(false);
+            post_to_platform([result, message = std::move(message)]() {
+              result->Error("SCANNER_STATUS", message);
+            });
+          }
+        }).detach();
+      });
   menu_speech_ = std::make_unique<MenuSpeech>(flutter_controller_->engine()->messenger(), GetHandle());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
@@ -104,7 +142,43 @@ bool FlutterWindow::OnCreate() {
   return true;
 }
 
+void FlutterWindow::DrainPlatformTasks() {
+  if (!platform_tasks_) return;
+  std::deque<std::function<void()>> batch;
+  {
+    std::lock_guard<std::mutex> lock(platform_tasks_->mutex);
+    if (!platform_tasks_->alive) return;
+    batch.swap(platform_tasks_->tasks);
+  }
+  for (auto& fn : batch) {
+    fn();
+  }
+}
+
+void FlutterWindow::RecoverFlutterSurface(HWND hwnd) {
+  if (::IsIconic(hwnd)) return;
+  if (flutter_controller_) {
+    auto* view = flutter_controller_->view();
+    if (view != nullptr && view->GetNativeWindow() != nullptr) {
+      RECT frame = GetClientArea();
+      if (frame.right > frame.left && frame.bottom > frame.top) {
+        ::MoveWindow(view->GetNativeWindow(), frame.left, frame.top,
+                     frame.right - frame.left, frame.bottom - frame.top,
+                     TRUE);
+      }
+    }
+    flutter_controller_->ForceRedraw();
+  }
+  ::InvalidateRect(hwnd, nullptr, TRUE);
+}
+
 void FlutterWindow::OnDestroy() {
+  if (platform_tasks_) {
+    std::lock_guard<std::mutex> lock(platform_tasks_->mutex);
+    platform_tasks_->alive = false;
+    platform_tasks_->hwnd = nullptr;
+    platform_tasks_->tasks.clear();
+  }
   windows_printer_.reset();
   windows_scale_.reset();
   touch_keyboard_.reset();
@@ -121,6 +195,10 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (message == kPlatformTaskMessage) {
+    DrainPlatformTasks();
+    return 0;
+  }
   if (menu_speech_ && menu_speech_->HandleMessage(message, wparam)) return 0;
   if (message == WM_TIMER && wparam == TouchKeyboard::kTimerId &&
       touch_keyboard_) {
@@ -157,40 +235,29 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     case WM_FONTCHANGE:
       flutter_controller_->engine()->ReloadSystemFonts();
       break;
+    case WM_SIZE:
+      if (wparam == SIZE_MINIMIZED) {
+        is_minimized_ = true;
+      } else if (is_minimized_ &&
+                 (wparam == SIZE_RESTORED || wparam == SIZE_MAXIMIZED)) {
+        is_minimized_ = false;
+        RecoverFlutterSurface(hwnd);
+      }
+      break;
     case WM_POWERBROADCAST:
       if (wparam == PBT_APMRESUMEAUTOMATIC ||
           wparam == PBT_APMRESUMESUSPEND ||
           wparam == PBT_POWERSETTINGCHANGE) {
-        if (flutter_controller_) {
-          auto* view = flutter_controller_->view();
-          if (view != nullptr && view->GetNativeWindow() != nullptr) {
-            RECT frame = GetClientArea();
-            ::MoveWindow(view->GetNativeWindow(), frame.left, frame.top,
-                         frame.right - frame.left, frame.bottom - frame.top,
-                         TRUE);
-          }
-          flutter_controller_->ForceRedraw();
-        }
-        ::InvalidateRect(hwnd, nullptr, TRUE);
+        RecoverFlutterSurface(hwnd);
       }
       break;
     case WM_DISPLAYCHANGE:
     case WM_USER + 101:
-      if (flutter_controller_) {
-        auto* view = flutter_controller_->view();
-        if (view != nullptr && view->GetNativeWindow() != nullptr) {
-          RECT frame = GetClientArea();
-          ::MoveWindow(view->GetNativeWindow(), frame.left, frame.top,
-                       frame.right - frame.left, frame.bottom - frame.top,
-                       TRUE);
-        }
-        flutter_controller_->ForceRedraw();
-      }
-      ::InvalidateRect(hwnd, nullptr, TRUE);
+      RecoverFlutterSurface(hwnd);
       break;
     case WM_ACTIVATE:
       if (LOWORD(wparam) != WA_INACTIVE && flutter_controller_) {
-        flutter_controller_->ForceRedraw();
+        RecoverFlutterSurface(hwnd);
       }
       break;
   }

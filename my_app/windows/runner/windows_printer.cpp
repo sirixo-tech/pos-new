@@ -5,8 +5,12 @@
 #include <setupapi.h>
 #include <devpropdef.h>
 #include <flutter/standard_method_codec.h>
+#include <condition_variable>
+#include <deque>
+#include <mutex>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -208,14 +212,146 @@ EncodableMap StatusValue(bool present, bool offline, bool checked) {
 }
 }  // namespace
 
-WindowsPrinter::WindowsPrinter(flutter::BinaryMessenger* messenger)
+struct WindowsPrinter::WorkerState {
+  std::mutex mutex;
+  std::condition_variable cv;
+  std::deque<std::function<void()>> tasks;
+  bool stop = false;
+  PlatformTaskPoster post_to_platform;
+};
+
+namespace {
+
+void RunGetStatus(
+    const std::wstring& wide_name,
+    const std::shared_ptr<flutter::MethodResult<EncodableValue>>& result,
+    const WindowsPrinter::PlatformTaskPoster& post) {
+  auto finish = [&](std::function<void()> fn) {
+    if (post) {
+      post(std::move(fn));
+    } else {
+      fn();
+    }
+  };
+  try {
+    const auto queue = ReadQueuePort(wide_name);
+    if (!queue.exists) {
+      finish([result]() {
+        result->Success(EncodableValue(StatusValue(false, true, false)));
+      });
+      return;
+    }
+    // The in-box USB driver sets its offline and paper bits when a status
+    // request goes unanswered. Those bits are not the cable. Opening the
+    // queue to read them also resets the USB interface.
+    const bool connected =
+        !IsUsbPort(queue.port) || UsbInterfacePresent(queue.port, wide_name);
+    finish([result, connected]() {
+      result->Success(EncodableValue(StatusValue(true, !connected, true)));
+    });
+  } catch (const std::exception& error) {
+    std::string message = error.what();
+    finish([result, message = std::move(message)]() {
+      result->Error("PRINTER_STATUS", message);
+    });
+  }
+}
+
+void RunPrintRaw(
+    std::wstring wide_name,
+    std::vector<uint8_t> payload,
+    const std::shared_ptr<flutter::MethodResult<EncodableValue>>& result,
+    const WindowsPrinter::PlatformTaskPoster& post) {
+  auto finish = [&](std::function<void()> fn) {
+    if (post) {
+      post(std::move(fn));
+    } else {
+      fn();
+    }
+  };
+  PrinterHandle printer;
+  if (!OpenPrinterW(wide_name.data(), &printer.value, nullptr)) {
+    std::string message = Failure("Open printer queue", GetLastError());
+    finish([result, message = std::move(message)]() {
+      result->Error("PRINTER_CONNECT", message);
+    });
+    return;
+  }
+  DOC_INFO_1W document{};
+  wchar_t title[] = L"SelfX POS receipt";
+  wchar_t datatype[] = L"RAW";
+  document.pDocName = title;
+  document.pDatatype = datatype;
+  const DWORD job = StartDocPrinterW(
+      printer.value, 1, reinterpret_cast<LPBYTE>(&document));
+  if (!job) {
+    std::string message = Failure("Start print job", GetLastError());
+    finish([result, message = std::move(message)]() {
+      result->Error("PRINTER_CONNECT", message);
+    });
+    return;
+  }
+  // Once a spooler job exists, never automatically resend on a failure.
+  DWORD written = 0;
+  std::string error;
+  if (!StartPagePrinter(printer.value)) {
+    error = Failure("Start print page", GetLastError());
+  } else if (!WritePrinter(printer.value, payload.data(),
+                           static_cast<DWORD>(payload.size()), &written)) {
+    error = Failure("Write printer", GetLastError());
+  } else if (written != payload.size()) {
+    error = "Printer accepted only part of the receipt.";
+  } else if (!EndPagePrinter(printer.value)) {
+    error = Failure("End print page", GetLastError());
+  } else if (!EndDocPrinter(printer.value)) {
+    error = Failure("Finish print job", GetLastError());
+  }
+  if (!error.empty()) {
+    AbortPrinter(printer.value);
+    finish([result, error = std::move(error)]() {
+      result->Error("PRINTER_WRITE", error);
+    });
+    return;
+  }
+  const int64_t job_id = static_cast<int64_t>(job);
+  finish([result, job_id]() {
+    result->Success(EncodableValue(job_id));
+  });
+}
+
+}  // namespace
+
+WindowsPrinter::WindowsPrinter(flutter::BinaryMessenger* messenger,
+                               PlatformTaskPoster post_to_platform)
     : channel_(std::make_unique<flutter::MethodChannel<EncodableValue>>(
           messenger, "pos_main/windows_printer",
           &flutter::StandardMethodCodec::GetInstance())) {
-  channel_->SetMethodCallHandler([](const auto& call, auto result) {
+  if (post_to_platform) {
+    worker_ = std::make_shared<WorkerState>();
+    worker_->post_to_platform = std::move(post_to_platform);
+    auto state = worker_;
+    std::thread([state]() {
+      for (;;) {
+        std::function<void()> task;
+        {
+          std::unique_lock<std::mutex> lock(state->mutex);
+          state->cv.wait(lock, [&state]() {
+            return state->stop || !state->tasks.empty();
+          });
+          if (state->stop && state->tasks.empty()) break;
+          task = std::move(state->tasks.front());
+          state->tasks.pop_front();
+        }
+        task();
+      }
+    }).detach();
+  }
+
+  auto state = worker_;
+  channel_->SetMethodCallHandler([state](const auto& call, auto raw_result) {
     const bool printing = call.method_name() == "printRaw";
     if (!printing && call.method_name() != "getStatus") {
-      result->NotImplemented();
+      raw_result->NotImplemented();
       return;
     }
     const auto* args = call.arguments()
@@ -225,72 +361,70 @@ WindowsPrinter::WindowsPrinter(flutter::BinaryMessenger* messenger)
     const auto* name = args && entry != args->end()
         ? std::get_if<std::string>(&entry->second) : nullptr;
     if (!name || name->empty()) {
-      result->Error("PRINTER_CONNECT", "Select a Windows printer queue.");
+      raw_result->Error("PRINTER_CONNECT", "Select a Windows printer queue.");
       return;
     }
-    const std::vector<uint8_t>* bytes = nullptr;
+    std::vector<uint8_t> payload;
     if (printing) {
+      const std::vector<uint8_t>* bytes = nullptr;
       const auto data = args->find(EncodableValue("bytes"));
-      if (data != args->end()) bytes = std::get_if<std::vector<uint8_t>>(&data->second);
+      if (data != args->end()) {
+        bytes = std::get_if<std::vector<uint8_t>>(&data->second);
+      }
       if (!bytes || bytes->empty() || bytes->size() > MAXDWORD) {
-        result->Error("PRINTER_CONNECT", "Invalid printer payload.");
+        raw_result->Error("PRINTER_CONNECT", "Invalid printer payload.");
         return;
       }
+      payload = *bytes;
     }
+
     auto wide_name = Wide(*name);
-    if (!printing) {
-      try {
-        const auto queue = ReadQueuePort(wide_name);
-        if (!queue.exists) {
-          result->Success(EncodableValue(StatusValue(false, true, false)));
-          return;
-        }
-        // The in-box USB driver sets its offline and paper bits when a status
-        // request goes unanswered. Those bits are not the cable. Opening the
-        // queue to read them also resets the USB interface.
-        const bool connected = !IsUsbPort(queue.port) || UsbInterfacePresent(queue.port, wide_name);
-        result->Success(EncodableValue(StatusValue(true, !connected, true)));
-      } catch (const std::exception& error) {
-        result->Error("PRINTER_STATUS", error.what());
+    std::shared_ptr<flutter::MethodResult<EncodableValue>> result(
+        raw_result.release());
+
+    if (!state) {
+      if (!printing) {
+        RunGetStatus(wide_name, result, nullptr);
+      } else {
+        RunPrintRaw(std::move(wide_name), std::move(payload), result, nullptr);
       }
       return;
     }
-    PrinterHandle printer;
-    if (!OpenPrinterW(wide_name.data(), &printer.value, nullptr)) {
-      result->Error("PRINTER_CONNECT", Failure("Open printer queue", GetLastError()));
-      return;
+
+    std::function<void()> job;
+    if (!printing) {
+      job = [wide_name = std::move(wide_name), result,
+             post = state->post_to_platform]() {
+        RunGetStatus(wide_name, result, post);
+      };
+    } else {
+      job = [wide_name = std::move(wide_name), payload = std::move(payload),
+             result, post = state->post_to_platform]() mutable {
+        RunPrintRaw(std::move(wide_name), std::move(payload), result, post);
+      };
     }
-    DOC_INFO_1W document{};
-    wchar_t title[] = L"SelfX POS receipt";
-    wchar_t datatype[] = L"RAW";
-    document.pDocName = title;
-    document.pDatatype = datatype;
-    const DWORD job = StartDocPrinterW(printer.value, 1,
-        reinterpret_cast<LPBYTE>(&document));
-    if (!job) {
-      result->Error("PRINTER_CONNECT", Failure("Start print job", GetLastError()));
-      return;
+    {
+      std::lock_guard<std::mutex> lock(state->mutex);
+      if (state->stop) {
+        result->Error("PRINTER_SHUTDOWN", "Printer channel closed.");
+        return;
+      }
+      state->tasks.push_back(std::move(job));
     }
-    // Once a spooler job exists, never automatically resend on a failure.
-    DWORD written = 0;
-    std::string error;
-    if (!StartPagePrinter(printer.value)) {
-      error = Failure("Start print page", GetLastError());
-    } else if (!WritePrinter(printer.value, const_cast<uint8_t*>(bytes->data()),
-        static_cast<DWORD>(bytes->size()), &written)) {
-      error = Failure("Write printer", GetLastError());
-    } else if (written != bytes->size()) {
-      error = "Printer accepted only part of the receipt.";
-    } else if (!EndPagePrinter(printer.value)) {
-      error = Failure("End print page", GetLastError());
-    } else if (!EndDocPrinter(printer.value)) {
-      error = Failure("Finish print job", GetLastError());
-    }
-    if (!error.empty()) {
-      AbortPrinter(printer.value);
-      result->Error("PRINTER_WRITE", error);
-      return;
-    }
-    result->Success(EncodableValue(static_cast<int64_t>(job)));
+    state->cv.notify_one();
   });
+}
+
+WindowsPrinter::~WindowsPrinter() {
+  if (channel_) {
+    channel_->SetMethodCallHandler(nullptr);
+  }
+  if (worker_) {
+    {
+      std::lock_guard<std::mutex> lock(worker_->mutex);
+      worker_->stop = true;
+      worker_->tasks.clear();
+    }
+    worker_->cv.notify_all();
+  }
 }
