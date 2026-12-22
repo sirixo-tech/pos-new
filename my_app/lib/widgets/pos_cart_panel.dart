@@ -150,7 +150,6 @@ class _PosCartPanelState extends State<PosCartPanel> {
       setState(() {});
       try {
         final data = await pos.fetchTables();
-        pos.tablesSnapshot = data;
         final tables = _mapList(data['tables']);
         final areas = _mapList(data['table_areas']);
         final withoutArea = _mapList(data['tables_without_area']);

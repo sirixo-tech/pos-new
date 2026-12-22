@@ -919,6 +919,8 @@ class PosOrderingSettings {
   bool get allowsPosDelivery =>
       enableDelivery && posOrderTypes.contains('delivery');
 
+  bool get allowsPosDineIn => enableDineIn && posOrderTypes.contains('dine_in');
+
   /// Types the web still allows. Each service switch removes its own type.
   List<String> get activePosOrderTypes {
     return posOrderTypes.where((type) {
@@ -1317,6 +1319,8 @@ class PosBootstrap {
   }
 
   bool get allowsPosDelivery => restaurant.ordering.allowsPosDelivery;
+
+  bool get allowsPosDineIn => restaurant.ordering.allowsPosDineIn;
 
   PosBootstrap copyWith({
     List<MenuCategory>? categories,

@@ -17,6 +17,7 @@ import '../providers/pos_category_bar_settings.dart';
 import '../providers/pos_admin_controller.dart';
 import '../providers/pos_controller.dart';
 import '../providers/pos_locale_controller.dart';
+import '../providers/pos_register_preferences.dart';
 import '../services/customer_display/customer_display_broker.dart';
 import '../services/customer_display/smartpos_customer_display_service.dart';
 import '../services/kitchen_dock_storage.dart';
@@ -2610,6 +2611,20 @@ class PosRegisterAppBar extends StatelessWidget implements PreferredSizeWidget {
     final allowDelivery = context.select(
       (PosController p) => p.bootstrap?.allowsPosDelivery ?? true,
     );
+    final serverOrderTypes = context.select(
+      (PosController p) => p.bootstrap?.restaurant.ordering.activePosOrderTypes,
+    );
+    final localOrderGates = context.select(
+      (PosRegisterPreferences p) => (p.dineIn, p.takeaway, p.delivery),
+    );
+    final allowDineIn = visiblePosOrderTypes(
+      serverAllowed: serverOrderTypes ?? posOrderTypes,
+      dineIn: localOrderGates.$1,
+      takeaway: localOrderGates.$2,
+      delivery: localOrderGates.$3,
+    ).contains('dine_in');
+    final hasTables = context.select((PosController p) => p.hasTables);
+    final showTableButton = allowDineIn && hasTables;
     // Wide registers: show text next to key header actions.
     final showActionLabels = width >= 1280;
     final logoUrl = resolveMediaUrl(logoRawUrl, serverUrl: serverUrl);
@@ -2757,22 +2772,23 @@ class PosRegisterAppBar extends StatelessWidget implements PreferredSizeWidget {
                 icon: Icons.menu_book_outlined,
                 onPressed: () => openPosAdminMenuSheet(context),
               ),
-            _HeaderIconButton(
-              tooltip: hasTable
-                  ? (selectedTableLabel ??
-                        context.posText('shellTable', 'Table'))
-                  : context.posText('cartSelectTable', 'Select table'),
-              label: handheld
-                  ? null
-                  : hasTable &&
-                        selectedTableLabel != null &&
-                        selectedTableLabel.isNotEmpty
-                  ? selectedTableLabel
-                  : context.posText('shellTable', 'Table'),
-              icon: Icons.table_restaurant_rounded,
-              iconColor: hasTable ? accent : null,
-              onPressed: onOpenTable,
-            ),
+            if (showTableButton)
+              _HeaderIconButton(
+                tooltip: hasTable
+                    ? (selectedTableLabel ??
+                          context.posText('shellTable', 'Table'))
+                    : context.posText('cartSelectTable', 'Select table'),
+                label: handheld
+                    ? null
+                    : hasTable &&
+                          selectedTableLabel != null &&
+                          selectedTableLabel.isNotEmpty
+                    ? selectedTableLabel
+                    : context.posText('shellTable', 'Table'),
+                icon: Icons.table_restaurant_rounded,
+                iconColor: hasTable ? accent : null,
+                onPressed: onOpenTable,
+              ),
             if (!handheld && allowDelivery && pos.canViewStaffOrders)
               _HeaderIconButton(
                 tooltip: context.posText(

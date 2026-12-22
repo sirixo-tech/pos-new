@@ -1886,6 +1886,8 @@ class PosController extends ChangeNotifier {
 
     active = session!;
     if ((profile?.currentBranchId != branchId) || active.branchId != branchId) {
+      tablesSnapshot = null;
+      _tablesSnapshotBranchId = null;
       active = active.copyWith(restaurantId: restaurantId, branchId: branchId);
       session = active;
       try {
@@ -2680,6 +2682,7 @@ class PosController extends ChangeNotifier {
     waiterTableAreas = const [];
     waiterTablesWithoutArea = const [];
     tablesSnapshot = null;
+    _tablesSnapshotBranchId = null;
     waiterHeldOrders = const [];
     waiterRecentOrders = const [];
     waiterAlerts = const [];
@@ -3417,6 +3420,29 @@ class PosController extends ChangeNotifier {
   }
 
   Map<String, dynamic>? tablesSnapshot;
+  int? _tablesSnapshotBranchId;
+  bool _tablesAvailabilityInFlight = false;
+
+  static bool hasTablesInSnapshot(Map<String, dynamic>? snapshot) {
+    if (snapshot == null) return false;
+    final tables = snapshot['tables'];
+    if (tables is List && tables.isNotEmpty) return true;
+    final withoutArea = snapshot['tables_without_area'];
+    if (withoutArea is List && withoutArea.isNotEmpty) return true;
+    final areas = snapshot['table_areas'];
+    if (areas is List) {
+      for (final area in areas) {
+        if (area is Map) {
+          final areaTables = area['tables'];
+          if (areaTables is List && areaTables.isNotEmpty) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /// True only when tables exist in the loaded snapshot for this branch.
+  bool get hasTables => hasTablesInSnapshot(tablesSnapshot);
 
   Future<Map<String, dynamic>> fetchTables() async {
     final current = session;
@@ -3425,9 +3451,35 @@ class PosController extends ChangeNotifier {
         PosTranslationStore.instance.text('authNotSignedIn', 'Not signed in'),
       );
     }
+    final hadTables = hasTables;
+    final wasNull = tablesSnapshot == null;
     final data = await _api.fetchTables(current);
     tablesSnapshot = data;
+    _tablesSnapshotBranchId = current.branchId;
+    if (wasNull || hadTables != hasTables) {
+      notifyListeners();
+    }
     return data;
+  }
+
+  Future<void> _refreshTablesAvailability() async {
+    final current = session;
+    if (current == null || !isOnline || _tablesAvailabilityInFlight) return;
+    if (bootstrap?.allowsPosDineIn != true) {
+      final hadTables = hasTables;
+      tablesSnapshot = null;
+      _tablesSnapshotBranchId = current.branchId;
+      if (hadTables) notifyListeners();
+      return;
+    }
+    _tablesAvailabilityInFlight = true;
+    try {
+      await fetchTables();
+    } catch (_) {
+      // Keep prior snapshot for this branch if a transient fetch fails.
+    } finally {
+      _tablesAvailabilityInFlight = false;
+    }
   }
 
   Future<List<Map<String, dynamic>>> searchCustomers(String query) async {
@@ -4514,9 +4566,14 @@ class PosController extends ChangeNotifier {
 
     try {
       bootstrap = await _api.bootstrap(current);
+      if (_tablesSnapshotBranchId != current.branchId) {
+        tablesSnapshot = null;
+        _tablesSnapshotBranchId = current.branchId;
+      }
       _applyAppUpdate(bootstrap!.appUpdate);
       _ensureOrderTypeAllowed();
       _refreshSelectedTerminalFromBootstrap();
+      unawaited(_refreshTablesAvailability());
       await _notifyBootstrapChanged();
       try {
         await _cacheBootstrap();
@@ -5967,6 +6024,7 @@ class PosController extends ChangeNotifier {
           try {
             final data = await _api.fetchTables(current);
             tablesSnapshot = data;
+            _tablesSnapshotBranchId = current.branchId;
             waiterTables = _mapDynamicList(data['tables']);
             waiterTableAreas = _mapDynamicList(data['table_areas']);
             final without = _mapDynamicList(data['tables_without_area']);
